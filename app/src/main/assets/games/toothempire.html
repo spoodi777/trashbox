@@ -1,0 +1,918 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Tooth Empire</title>
+    <style>
+        * { margin:0; padding:0; box-sizing:border-box; user-select:none; -webkit-tap-highlight-color:transparent; }
+        body { background:#000; display:flex; justify-content:center; align-items:center; height:100vh; width:100vw; overflow:hidden; font-family:'Courier New',monospace; touch-action:none; }
+        #container { position:relative; display:flex; flex-direction:column; align-items:center; gap:4px; width:100%; max-width:650px; padding:0 8px; }
+        canvas { border:3px solid #fff; border-radius:4px; image-rendering:pixelated; width:100%; height:auto; touch-action:none; cursor:pointer; background:#fff; }
+        #ui-panel { display:flex; flex-direction:column; gap:4px; padding:6px 10px; background:#111; border:2px solid #fff; border-radius:4px; width:100%; }
+        #ui-top { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:6px; }
+        #ui-bottom { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:6px; }
+        #phase-name { color:#fff; font-weight:bold; font-size:11px; text-transform:uppercase; letter-spacing:0.5px; text-align:center; word-break:break-word; max-width:100%; padding:0 4px; }
+        #ui-panel span { color:#fff; font-size:11px; letter-spacing:0.5px; white-space:nowrap; }
+        #ui-panel button { background:#000; color:#fff; border:2px solid #fff; padding:3px 8px; font-family:inherit; font-size:11px; cursor:pointer; letter-spacing:0.5px; transition:all 0.1s; touch-action:manipulation; min-height:26px; min-width:32px; }
+        #ui-panel button.active-speed { background:#fff; color:#000; font-weight:bold; }
+        #timer-bar-outer { width:70px; height:8px; border:2px solid #fff; background:#000; border-radius:2px; overflow:hidden; flex-shrink:0; }
+        #timer-bar-inner { height:100%; background:#fff; transition:width 0.3s linear; }
+        #info-bar { color:#fff; font-size:10px; text-align:center; padding:3px 0; min-height:18px; width:100%; background:#000; border:1px solid #444; border-radius:2px; }
+        #tooltip { position:absolute; pointer-events:none; color:#fff; background:#000; border:2px solid #fff; padding:4px 6px; font-size:10px; font-family:inherit; letter-spacing:0.5px; display:none; z-index:10; white-space:nowrap; max-width:200px; overflow:hidden; text-overflow:ellipsis; }
+        @media (max-width:500px) {
+            #ui-panel span { font-size:9px; }
+            #ui-panel button { font-size:9px; padding:2px 6px; min-height:22px; min-width:28px; }
+            #phase-name { font-size:9px; }
+            #timer-bar-outer { width:50px; height:6px; }
+        }
+        @media (max-width:400px) {
+            #ui-panel span { font-size:8px; }
+            #ui-panel button { font-size:8px; padding:2px 4px; min-height:20px; min-width:24px; }
+            #phase-name { font-size:8px; }
+            #timer-bar-outer { width:40px; height:5px; }
+        }
+    </style>
+</head>
+<body>
+<div id="container">
+    <canvas id="game"></canvas>
+    <div id="ui-panel">
+        <div id="ui-top">
+            <span id="phase-name">EPOCH 1: FAITH</span>
+        </div>
+        <div id="ui-bottom">
+            <div id="timer-bar-outer"><div id="timer-bar-inner" style="width:100%"></div></div>
+            <span id="timer-text">5:00</span>
+            <span>👥 <span id="pop-count">0</span></span>
+            <button onclick="setSpeed(1)" id="btn-1x">1×</button>
+            <button onclick="setSpeed(2)" id="btn-2x">2×</button>
+            <button onclick="setSpeed(5)" id="btn-5x" class="active-speed">5×</button>
+            <button onclick="setSpeed(10)" id="btn-10x">10×</button>
+            <button onclick="resetGame()" title="Restart">⟳</button>
+        </div>
+    </div>
+    <div id="info-bar">Tap a city for details</div>
+</div>
+<div id="tooltip"></div>
+
+<script>
+    (function() {
+        const canvas = document.getElementById('game');
+        const ctx = canvas.getContext('2d');
+        const tooltip = document.getElementById('tooltip');
+        const phaseNameEl = document.getElementById('phase-name');
+        const timerBarInner = document.getElementById('timer-bar-inner');
+        const timerTextEl = document.getElementById('timer-text');
+        const popCountEl = document.getElementById('pop-count');
+        const infoBar = document.getElementById('info-bar');
+
+        const W = 600, H = 650;
+        canvas.width = W; canvas.height = H;
+
+        let gameSpeed = 5;
+        const BASE_PHASE_DURATION = 300;
+        let phaseDuration = BASE_PHASE_DURATION / gameSpeed;
+
+        function setSpeed(s) {
+            gameSpeed = s;
+            phaseDuration = BASE_PHASE_DURATION / gameSpeed;
+            document.querySelectorAll('#ui-panel button[id^="btn-"]').forEach(b => b.classList.remove('active-speed'));
+            const btn = document.getElementById('btn-' + s + 'x');
+            if (btn) btn.classList.add('active-speed');
+        }
+        window.setSpeed = setSpeed;
+
+        const toothCenterX = W / 2, toothCenterY = H / 2 + 20;
+        const toothRadiusX = 200, toothRadiusY = 230;
+
+        function isInsideTooth(px, py) {
+            const cx = toothCenterX, cy = toothCenterY;
+            const dx = (px - cx) / toothRadiusX, dy = (py - cy) / toothRadiusY;
+            if (dx*dx + dy*dy >= 1.0) return false;
+            const rootY = cy + toothRadiusY * 0.65;
+            const rootLX = cx - toothRadiusX * 0.35, rootRX = cx + toothRadiusX * 0.35;
+            const rootR = toothRadiusX * 0.3;
+            const dl = ((px - rootLX)**2 + (py - rootY)**2) / (rootR*rootR);
+            const dr = ((px - rootRX)**2 + (py - rootY)**2) / (rootR*rootR);
+            if (dl < 1.0 || dr < 1.0) return true;
+            if (py < cy - toothRadiusY * 0.5 && Math.abs(px - cx) > toothRadiusX * 0.7) return false;
+            if (py < cy - toothRadiusY * 0.75 && Math.abs(px - cx) < toothRadiusX * 0.2 && py > cy - toothRadiusY * 0.95) return false;
+            return true;
+        }
+
+        function randomToothPoint() {
+            let px, py, attempts=0;
+            do {
+                const angle = Math.random() * Math.PI * 2;
+                const r = Math.sqrt(Math.random()) * Math.max(toothRadiusX, toothRadiusY) * 1.05;
+                px = toothCenterX + Math.cos(angle) * r;
+                py = toothCenterY + Math.sin(angle) * r * (toothRadiusY / toothRadiusX);
+                attempts++;
+            } while (!isInsideTooth(px, py) && attempts < 500);
+            if (attempts >= 500) {
+                px = toothCenterX + (Math.random() - 0.5) * toothRadiusX * 1.4;
+                py = toothCenterY + (Math.random() - 0.5) * toothRadiusY * 1.4;
+            }
+            return {x:px, y:py};
+        }
+
+        // ============= VARIATIONS =============
+        const godVariations = [
+            { name: 'Sun Worship', icon: '☀', desc: 'Worship solar deity', deity: 'Sun Lord' },
+            { name: 'Moon Cult', icon: '🌙', desc: 'Mysterious lunar rites', deity: 'Moon Mother' },
+            { name: 'Earth Children', icon: '🌍', desc: 'Believe in Mother Earth', deity: 'Earth Mother' },
+            { name: 'Storm People', icon: '⚡', desc: 'Worship thunder god', deity: 'Thunderer' },
+        ];
+        const civVariations = [
+            { name: 'Sea Traders', icon: '🌊', desc: 'Founded port cities', econType: 'trade' },
+            { name: 'Agrarian Empire', icon: '🌾', desc: 'Fertile fields and granaries', econType: 'farm' },
+            { name: 'Mountain Kingdom', icon: '⛰', desc: 'Mines and stone strongholds', econType: 'mine' },
+            { name: 'River Civilization', icon: '🏛', desc: 'Irrigation and order', econType: 'river' },
+        ];
+        const empireVariations = [
+            { name: 'Military Empire', icon: '⚔', desc: 'Legions and conquests', empType: 'military' },
+            { name: 'Cultural Empire', icon: '🎭', desc: 'Theaters and philosophers', empType: 'cultural' },
+            { name: 'Trade Empire', icon: '📜', desc: 'Merchants and caravans', empType: 'trade' },
+            { name: 'Engineering Empire', icon: '🏗', desc: 'Aqueducts and roads', empType: 'engineer' },
+        ];
+        const medievalVariations = [
+            { name: 'Feudal Kingdoms', icon: '🏰', desc: 'Castles and knights', medType: 'feudal' },
+            { name: 'Theocracy', icon: '⛪', desc: 'Church rules all', medType: 'theo' },
+            { name: 'Free Cities', icon: '🏘', desc: 'Guilds and trade', medType: 'freecities' },
+            { name: 'Order State', icon: '🛡', desc: 'Fortresses and monasteries', medType: 'order' },
+        ];
+        const renaissVariations = [
+            { name: 'Golden Age of Arts', icon: '🎨', desc: 'Artists and masters', renType: 'art' },
+            { name: 'Scientific Revolution', icon: '🔬', desc: 'Scholars and discoveries', renType: 'science' },
+            { name: 'Age of Discovery', icon: '⛵', desc: 'Navigators and colonies', renType: 'explore' },
+            { name: 'Banking Era', icon: '💰', desc: 'Financiers and exchanges', renType: 'bank' },
+        ];
+        const early20Variations = [
+            { name: 'Industrial Giant', icon: '🏭', desc: 'Factories and steam', e20Type: 'industry' },
+            { name: 'Democratic Republic', icon: '🗳', desc: 'Parliament and elections', e20Type: 'democracy' },
+            { name: 'Workers\' State', icon: '⚒', desc: 'Communes and factories', e20Type: 'workers' },
+            { name: 'Railway Empire', icon: '🚂', desc: 'Trains and stations', e20Type: 'railway' },
+        ];
+        const modernVariations = [
+            { name: 'Tech Hub', icon: '💻', desc: 'Startups and innovation', modType: 'tech' },
+            { name: 'Global Finance Center', icon: '🌐', desc: 'Exchanges and skyscrapers', modType: 'finance' },
+            { name: 'Media Empire', icon: '🎬', desc: 'Film and television', modType: 'media' },
+            { name: 'Green Power', icon: '🌿', desc: 'Renewable energy', modType: 'green' },
+        ];
+        const futureVariations = [
+            { name: 'Space Empire', icon: '🚀', desc: 'Starships and colonies', futType: 'space' },
+            { name: 'AI Collective', icon: '🤖', desc: 'Sentient machines', futType: 'ai' },
+            { name: 'Interstellar Federation', icon: '🌌', desc: 'Galactic council', futType: 'federation' },
+            { name: 'Post-Scarcity Utopia', icon: '🔮', desc: 'Abundance and peace', futType: 'utopia' },
+        ];
+
+        // ============= GAME STATE =============
+        const PHASE_COUNT = 10;
+        const phaseNames = [
+            'EPOCH 1: FAITH',
+            'EPOCH 2: EARLY CIV.',
+            'EPOCH 3: IMPERIAL',
+            'EPOCH 4: MEDIEVAL',
+            'EPOCH 5: RENAISS.',
+            'EPOCH 6: EARLY MOD.',
+            'EPOCH 7: MODERN',
+            'EPOCH 8: CONTEMP.',
+            'EPOCH 9: INFO AGE',
+            'EPOCH 10: FUTURE',
+        ];
+
+        let currentPhase = 0;
+        let phaseTimeRemaining = phaseDuration;
+        let totalPopulation = 0;
+        let settlements = [];
+        let agents = [];
+        let roads = [];
+        let selectedVariations = [];
+        let phaseTransitioning = false;
+        let transitionTimer = 0;
+        const TRANSITION_DURATION = 1.5;
+
+        let wars = [];
+        let notifications = [];
+        let events = [];
+
+        const MAX_AGENTS = 800;
+        const BASE_CITY_NAMES = [
+            'Dentos','Emalburg','Pulpitsk','Carious','Incisor','Molaria',
+            'Toothgrad','Jawstin','Coronkovo','Dentinia','Gingiville','Fissure'
+        ];
+
+        function pickAllVariations() {
+            selectedVariations = [];
+            selectedVariations.push(godVariations[Math.floor(Math.random() * godVariations.length)]);
+            selectedVariations.push(civVariations[Math.floor(Math.random() * civVariations.length)]);
+            selectedVariations.push(empireVariations[Math.floor(Math.random() * empireVariations.length)]);
+            selectedVariations.push(medievalVariations[Math.floor(Math.random() * medievalVariations.length)]);
+            selectedVariations.push(renaissVariations[Math.floor(Math.random() * renaissVariations.length)]);
+            selectedVariations.push(early20Variations[Math.floor(Math.random() * early20Variations.length)]);
+            selectedVariations.push(early20Variations[Math.floor(Math.random() * early20Variations.length)]);
+            selectedVariations.push(modernVariations[Math.floor(Math.random() * modernVariations.length)]);
+            selectedVariations.push(modernVariations[Math.floor(Math.random() * modernVariations.length)]);
+            selectedVariations.push(futureVariations[Math.floor(Math.random() * futureVariations.length)]);
+        }
+
+        // ============= SETTLEMENT CLASS =============
+        class Settlement {
+            constructor(x, y, id) {
+                this.x = x; this.y = y; this.id = id;
+                this.baseName = this.pickUniqueBaseName();
+                this.faith = godVariations[Math.floor(Math.random() * godVariations.length)];
+                this.economy = civVariations[Math.floor(Math.random() * civVariations.length)];
+                this.buildings = [];
+                this.population = 20 + Math.floor(Math.random() * 30);
+                this.size = 1;
+                this.foundedPhase = currentPhase;
+            }
+            pickUniqueBaseName() {
+                const usedNames = settlements.map(s => s.baseName);
+                const available = BASE_CITY_NAMES.filter(n => !usedNames.includes(n));
+                if (available.length === 0) return BASE_CITY_NAMES[Math.floor(Math.random() * BASE_CITY_NAMES.length)];
+                return available[Math.floor(Math.random() * available.length)];
+            }
+            getFullName() {
+                const p = currentPhase;
+                const base = this.baseName;
+                if (p === 0) return `Sanctuary ${base}`;
+                if (p === 1) return `County ${base}`;
+                if (p === 2) return `Imperial ${base}`;
+                if (p === 3) return `Kingdom ${base}`;
+                if (p === 4) return `Republic ${base}`;
+                if (p === 5) return `Industrial ${base}`;
+                if (p === 6) return `Socialist ${base}`;
+                if (p === 7) return `${base} City`;
+                if (p === 8) return `Technopolis ${base}`;
+                if (p === 9) return `Stellar ${base}`;
+                return base;
+            }
+            getMaxBuildings() {
+                return Math.floor(3 + this.size * 4 + currentPhase * 2.5);
+            }
+            updateBuildings() {
+                const maxB = this.getMaxBuildings();
+                while (this.buildings.length < maxB) {
+                    const angle = Math.random() * Math.PI * 2;
+                    const dist = Math.random() * this.size * 22 + 8;
+                    const bx = this.x + Math.cos(angle) * dist;
+                    const by = this.y + Math.sin(angle) * dist;
+                    if (isInsideTooth(bx, by)) {
+                        this.buildings.push({
+                            x: bx, y: by,
+                            type: this.getBuildingType(),
+                            age: 0,
+                            size: 0.6 + Math.random() * 0.8,
+                        });
+                    }
+                }
+                if (phaseTransitioning && this.buildings.length > maxB * 0.7) {
+                    const toReplace = Math.floor(this.buildings.length * 0.3);
+                    for (let i = 0; i < toReplace; i++) {
+                        const idx = Math.floor(Math.random() * this.buildings.length);
+                        const b = this.buildings[idx];
+                        b.type = this.getBuildingType();
+                        b.age = 0;
+                        b.size = 0.6 + Math.random() * 0.8;
+                        const angle = Math.random() * Math.PI * 2;
+                        const dist = Math.random() * this.size * 22 + 8;
+                        b.x = this.x + Math.cos(angle) * dist;
+                        b.y = this.y + Math.sin(angle) * dist;
+                        if (!isInsideTooth(b.x, b.y)) {
+                            b.x = this.x + (Math.random() - 0.5) * this.size * 30;
+                            b.y = this.y + (Math.random() - 0.5) * this.size * 30;
+                        }
+                    }
+                }
+            }
+            getBuildingType() {
+                const p = currentPhase;
+                if (p <= 1) return 'hut';
+                if (p === 2) return Math.random() < 0.3 ? 'temple' : (Math.random() < 0.5 ? 'house' : 'market');
+                if (p === 3) {
+                    const r = Math.random();
+                    if (r < 0.2) return 'forum';
+                    if (r < 0.4) return 'villa';
+                    if (r < 0.6) return 'aqueduct';
+                    return 'house';
+                }
+                if (p === 4) {
+                    const r = Math.random();
+                    if (r < 0.25) return 'castle';
+                    if (r < 0.5) return 'church';
+                    return 'cottage';
+                }
+                if (p === 5) {
+                    const r = Math.random();
+                    if (r < 0.2) return 'palace';
+                    if (r < 0.4) return 'university';
+                    if (r < 0.6) return 'shipyard';
+                    return 'house';
+                }
+                if (p === 6 || p === 7) {
+                    const r = Math.random();
+                    if (r < 0.3) return 'factory';
+                    if (r < 0.5) return 'tenement';
+                    if (r < 0.7) return 'station';
+                    return 'house';
+                }
+                if (p === 8 || p === 9) {
+                    const r = Math.random();
+                    if (r < 0.3) return 'skyscraper';
+                    if (r < 0.5) return 'office';
+                    if (r < 0.7) return 'datacenter';
+                    return 'apartment';
+                }
+                const r = Math.random();
+                if (r < 0.25) return 'spaceport';
+                if (r < 0.5) return 'dome';
+                if (r < 0.7) return 'lasertower';
+                return 'habitat';
+            }
+            getPopulation() {
+                return Math.floor(this.population * (1 + currentPhase * 0.4));
+            }
+        }
+
+        // ============= AGENT =============
+        class Agent {
+            constructor(x, y, homeSettlement) {
+                this.x = x; this.y = y; this.home = homeSettlement;
+                this.targetX = x; this.targetY = y;
+                this.speed = 15 + Math.random() * 30;
+                this.state = 'idle';
+                this.stateTimer = Math.random() * 3;
+                this.destination = null;
+            }
+            update(dt) {
+                this.stateTimer -= dt;
+                if (this.stateTimer <= 0) {
+                    this.pickNewAction();
+                    this.stateTimer = 2 + Math.random() * 5;
+                }
+                const dx = this.targetX - this.x, dy = this.targetY - this.y;
+                const dist = Math.sqrt(dx*dx + dy*dy);
+                if (dist > 2) {
+                    const nx = dx/dist, ny = dy/dist;
+                    this.x += nx * this.speed * dt;
+                    this.y += ny * this.speed * dt;
+                } else {
+                    if (this.state === 'traveling') {
+                        this.state = 'working';
+                        this.stateTimer = 1 + Math.random() * 3;
+                    }
+                }
+                if (!isInsideTooth(this.x, this.y)) {
+                    const tp = randomToothPoint();
+                    this.x = tp.x; this.y = tp.y;
+                    this.targetX = this.x; this.targetY = this.y;
+                }
+            }
+            pickNewAction() {
+                const r = Math.random();
+                if (r < 0.5 && this.home !== null && settlements[this.home]) {
+                    const s = settlements[this.home];
+                    const angle = Math.random() * Math.PI * 2;
+                    const dist = Math.random() * s.size * 20 + 5;
+                    this.targetX = s.x + Math.cos(angle) * dist;
+                    this.targetY = s.y + Math.sin(angle) * dist;
+                    this.state = 'traveling';
+                    this.destination = this.home;
+                } else if (r < 0.75 && settlements.length > 1) {
+                    const otherIdx = Math.floor(Math.random() * (settlements.length - 1));
+                    let other = otherIdx;
+                    if (other >= this.home && settlements.length > 1) other = (other + 1) % settlements.length;
+                    if (other !== this.home && settlements[other]) {
+                        const s = settlements[other];
+                        const angle = Math.random() * Math.PI * 2;
+                        const dist = Math.random() * s.size * 20 + 5;
+                        this.targetX = s.x + Math.cos(angle) * dist;
+                        this.targetY = s.y + Math.sin(angle) * dist;
+                        this.state = 'traveling';
+                        this.destination = other;
+                    }
+                } else {
+                    const tp = randomToothPoint();
+                    this.targetX = tp.x; this.targetY = tp.y;
+                    this.state = 'idle';
+                    this.destination = null;
+                }
+            }
+        }
+
+        // ============= INIT =============
+        function createSettlements() {
+            settlements = [];
+            const positions = [
+                {x: toothCenterX-70, y: toothCenterY-100},
+                {x: toothCenterX+80, y: toothCenterY-60},
+                {x: toothCenterX-50, y: toothCenterY+70},
+                {x: toothCenterX+60, y: toothCenterY+110},
+            ];
+            for (let i=0; i<4; i++) {
+                const sx = positions[i].x + (Math.random()-0.5)*30;
+                const sy = positions[i].y + (Math.random()-0.5)*30;
+                if (isInsideTooth(sx, sy)) settlements.push(new Settlement(sx, sy, i));
+                else { const tp = randomToothPoint(); settlements.push(new Settlement(tp.x, tp.y, i)); }
+            }
+            totalPopulation = settlements.reduce((sum,s) => sum + s.getPopulation(), 0);
+        }
+
+        function createAgents() {
+            agents = [];
+            const target = Math.min(totalPopulation, MAX_AGENTS);
+            for (let i=0; i<target; i++) {
+                const homeIdx = Math.floor(Math.random() * settlements.length);
+                const s = settlements[homeIdx];
+                const angle = Math.random() * Math.PI * 2;
+                const dist = Math.random() * s.size * 25 + 5;
+                const ax = s.x + Math.cos(angle)*dist, ay = s.y + Math.sin(angle)*dist;
+                if (isInsideTooth(ax, ay)) agents.push(new Agent(ax, ay, homeIdx));
+                else { const tp=randomToothPoint(); agents.push(new Agent(tp.x, tp.y, homeIdx)); }
+            }
+        }
+
+        function adjustAgents() {
+            const target = Math.min(totalPopulation, MAX_AGENTS);
+            while (agents.length < target) {
+                const homeIdx = Math.floor(Math.random() * settlements.length);
+                const s = settlements[homeIdx];
+                const angle = Math.random() * Math.PI * 2;
+                const dist = Math.random() * s.size * 25 + 5;
+                const ax = s.x + Math.cos(angle)*dist, ay = s.y + Math.sin(angle)*dist;
+                agents.push(new Agent(ax, ay, homeIdx));
+            }
+            while (agents.length > target) agents.pop();
+        }
+
+        function updateRoads() {
+            roads = [];
+            for (let i=0; i<settlements.length; i++) {
+                for (let j=i+1; j<settlements.length; j++) {
+                    const si=settlements[i], sj=settlements[j];
+                    const dx=sj.x-si.x, dy=sj.y-si.y;
+                    const dist=Math.sqrt(dx*dx+dy*dy);
+                    if (dist < toothRadiusX * 2.2) {
+                        roads.push({x1:si.x, y1:si.y, x2:sj.x, y2:sj.y, width:0.5 + currentPhase*0.4});
+                    }
+                }
+            }
+        }
+
+        // ============= WARS =============
+        function startWar(attackerIdx, defenderIdx) {
+            if (wars.some(w => (w.city1===attackerIdx && w.city2===defenderIdx) || (w.city1===defenderIdx && w.city2===attackerIdx))) return;
+            wars.push({attacker:attackerIdx, defender:defenderIdx, intensity:0.5+Math.random()*0.5, timer:20+Math.random()*30});
+            const n1=settlements[attackerIdx].getFullName(), n2=settlements[defenderIdx].getFullName();
+            notifications.push({text:`⚔️ WAR: ${n1} attacks ${n2}!`, timer:4.0});
+        }
+
+        function captureCity(victimIdx, winnerIdx) {
+            const victim=settlements[victimIdx], winner=settlements[winnerIdx];
+            const absorbedPop = Math.floor(victim.population * 0.7);
+            winner.population += absorbedPop;
+            notifications.push({text:`🏴 ${victim.getFullName()} captured! ${winner.getFullName()} expands.`, timer:5.0});
+            settlements.splice(victimIdx, 1);
+            for (let a of agents) {
+                if (a.home === victimIdx) a.home = winnerIdx;
+                else if (a.home > victimIdx) a.home--;
+            }
+            for (let i=wars.length-1; i>=0; i--) {
+                const w=wars[i];
+                if (w.attacker===victimIdx || w.defender===victimIdx) { wars.splice(i,1); continue; }
+                if (w.attacker > victimIdx) w.attacker--;
+                if (w.defender > victimIdx) w.defender--;
+            }
+            if (winnerIdx > victimIdx) winnerIdx--;
+        }
+
+        function updateWars(dt) {
+            const toCapture = [];
+            for (let i=wars.length-1; i>=0; i--) {
+                const w=wars[i];
+                w.timer -= dt;
+                if (w.timer <= 0) { wars.splice(i,1); continue; }
+                const attacker=settlements[w.attacker], defender=settlements[w.defender];
+                if (!attacker || !defender) { wars.splice(i,1); continue; }
+                const popA=attacker.getPopulation(), popD=defender.getPopulation();
+                const lossD = w.intensity * popA * 0.008 * dt;
+                const lossA = w.intensity * popD * 0.002 * dt;
+                attacker.population = Math.max(1, attacker.population - lossA);
+                defender.population = Math.max(1, defender.population - lossD);
+                if (Math.random() < dt * 0.5) {
+                    if (defender.buildings.length > 1) defender.buildings.splice(Math.floor(Math.random() * defender.buildings.length), 1);
+                }
+                if (Math.random() < dt * 0.3) {
+                    if (attacker.buildings.length > 1) attacker.buildings.splice(Math.floor(Math.random() * attacker.buildings.length), 1);
+                }
+                if (defender.population < 50) {
+                    toCapture.push({victim:w.defender, winner:w.attacker});
+                    wars.splice(i,1);
+                }
+            }
+            for (let cap of toCapture) {
+                const victimIdx = settlements.findIndex(s => s === settlements[cap.victim]);
+                const winnerIdx = settlements.findIndex(s => s === settlements[cap.winner]);
+                if (victimIdx!==-1 && winnerIdx!==-1 && victimIdx!==winnerIdx) captureCity(victimIdx, winnerIdx);
+            }
+        }
+
+        function updateNotifications(dt) {
+            for (let i=notifications.length-1; i>=0; i--) {
+                notifications[i].timer -= dt;
+                if (notifications[i].timer <= 0) notifications.splice(i,1);
+            }
+        }
+
+        function checkWarStart(dt) {
+            if (settlements.length < 2) return;
+            for (let i=0; i<settlements.length; i++) {
+                for (let j=i+1; j<settlements.length; j++) {
+                    const s1=settlements[i], s2=settlements[j];
+                    const pop1=s1.getPopulation(), pop2=s2.getPopulation();
+                    let attacker, defender, idxA, idxD;
+                    if (pop1 > pop2 * 1.3) { attacker=s1; defender=s2; idxA=i; idxD=j; }
+                    else if (pop2 > pop1 * 1.3) { attacker=s2; defender=s1; idxA=j; idxD=i; }
+                    else continue;
+                    const alreadyAtWar = wars.some(w => w.attacker===idxA || w.defender===idxA || w.attacker===idxD || w.defender===idxD);
+                    if (alreadyAtWar) continue;
+                    const ratio = attacker.getPopulation() / defender.getPopulation();
+                    let chance = 0.0008 * ratio * dt;
+                    if (attacker.faith.name !== defender.faith.name) chance *= 1.8;
+                    if (attacker.economy.name !== defender.economy.name) chance *= 1.4;
+                    if (Math.random() < chance) { startWar(idxA, idxD); break; }
+                }
+            }
+        }
+
+        // ============= EVENTS =============
+        function triggerRandomEvent() {
+            const type = Math.random() < 0.5 ? 'flood' : 'plague';
+            if (type === 'flood') {
+                const dropX = toothCenterX + (Math.random()-0.5)*toothRadiusX*1.2;
+                const dropY = toothCenterY - toothRadiusY*1.1;
+                events.push({type:'flood', x:dropX, y:dropY, timer:6.0, maxTimer:6.0, affectedCityId:null});
+                for (let s of settlements) s.population = Math.floor(s.population * 0.85);
+                notifications.push({text:'💧 GREAT FLOOD! A drop fell on the tooth. Population -15%.', timer:4.0});
+            } else {
+                if (settlements.length===0) return;
+                const cityIdx = Math.floor(Math.random() * settlements.length);
+                const s = settlements[cityIdx];
+                events.push({type:'plague', x:s.x, y:s.y, timer:10.0, maxTimer:10.0, affectedCityId:cityIdx});
+                s.population = Math.floor(s.population * 0.75);
+                const lostBuildings = Math.floor(s.buildings.length * 0.3);
+                for (let i=0; i<lostBuildings; i++) if (s.buildings.length>0) s.buildings.splice(Math.floor(Math.random()*s.buildings.length),1);
+                notifications.push({text:`🦠 PLAGUE in ${s.getFullName()}! Lost 25% population and some buildings.`, timer:4.0});
+            }
+        }
+
+        function updateEvents(dt) {
+            for (let i=events.length-1; i>=0; i--) {
+                events[i].timer -= dt;
+                if (events[i].timer <= 0) events.splice(i,1);
+            }
+        }
+
+        // ============= PHASE ADVANCE =============
+        function advancePhase() {
+            if (currentPhase < PHASE_COUNT - 1) {
+                currentPhase++;
+                phaseTimeRemaining = phaseDuration;
+                phaseTransitioning = true;
+                transitionTimer = TRANSITION_DURATION;
+                wars = []; events = [];
+                for (let s of settlements) {
+                    s.size += 0.5 + Math.random() * 0.8;
+                    const toReplace = Math.floor(s.buildings.length * 0.5);
+                    for (let i=0; i<toReplace; i++) {
+                        if (s.buildings.length>0) {
+                            const idx = Math.floor(Math.random() * s.buildings.length);
+                            s.buildings[idx].type = s.getBuildingType();
+                            s.buildings[idx].age = 0;
+                        }
+                    }
+                    s.updateBuildings();
+                }
+                totalPopulation = settlements.reduce((sum,s) => sum + s.getPopulation(), 0);
+                adjustAgents();
+            }
+        }
+
+        // ============= RENDER =============
+        function drawToothOutline() {
+            ctx.save();
+            ctx.strokeStyle='#ffffff'; ctx.lineWidth=3; ctx.setLineDash([]);
+            ctx.beginPath();
+            const cx=toothCenterX, cy=toothCenterY, rx=toothRadiusX, ry=toothRadiusY;
+            const steps=120;
+            for (let i=0; i<=steps; i++) {
+                const angle = (i/steps) * Math.PI * 2;
+                let rMod = 1.0;
+                const a = angle;
+                if (a > Math.PI*0.35 && a < Math.PI*0.75) rMod = 1.0 + 0.25 * Math.sin((a-Math.PI*0.35)/0.4 * Math.PI);
+                if (a > Math.PI*1.25 && a < Math.PI*1.65) rMod = 1.0 + 0.25 * Math.sin((a-Math.PI*1.25)/0.4 * Math.PI);
+                if (a > Math.PI*1.7 || a < Math.PI*0.3) {
+                    const topA = a > Math.PI ? a - Math.PI*2 : a;
+                    rMod *= 1.0 - 0.15 * Math.exp(-topA*topA/0.3);
+                }
+                const px = cx + Math.cos(angle)*rx*rMod;
+                const py = cy + Math.sin(angle)*ry*rMod;
+                if (i===0) ctx.moveTo(px,py);
+                else ctx.lineTo(px,py);
+            }
+            ctx.closePath();
+            ctx.fillStyle='#ffffff'; ctx.fill();
+            ctx.strokeStyle='#000000'; ctx.lineWidth=4; ctx.stroke();
+            ctx.restore();
+        }
+
+        function drawBuilding(b, settlement) {
+            const x=b.x, y=b.y, sz=b.size*4;
+            ctx.fillStyle='#000000'; ctx.strokeStyle='#000000'; ctx.lineWidth=1;
+            switch(b.type) {
+                case 'hut': ctx.fillRect(x-sz, y-sz, sz*2, sz*2); ctx.fillStyle='#ffffff'; ctx.fillRect(x-sz+1, y-sz+1, sz*2-2, sz*2-2); ctx.fillStyle='#000000'; ctx.beginPath(); ctx.moveTo(x-sz-1, y-sz); ctx.lineTo(x, y-sz-sz*0.8); ctx.lineTo(x+sz+1, y-sz); ctx.fill(); break;
+                case 'temple': ctx.fillRect(x-sz*1.2, y-sz*0.8, sz*2.4, sz*1.6); ctx.fillStyle='#ffffff'; ctx.fillRect(x-sz*1.2+1, y-sz*0.8+1, sz*2.4-2, sz*1.6-2); ctx.fillStyle='#000000'; ctx.beginPath(); ctx.moveTo(x-sz*1.5, y-sz*0.8); ctx.lineTo(x, y-sz*2.2); ctx.lineTo(x+sz*1.5, y-sz*0.8); ctx.fill(); break;
+                case 'house': ctx.fillRect(x-sz, y-sz*0.7, sz*2, sz*1.4); ctx.fillStyle='#ffffff'; ctx.fillRect(x-sz+1, y-sz*0.7+1, sz*2-2, sz*1.4-2); ctx.fillStyle='#000000'; ctx.beginPath(); ctx.moveTo(x-sz-1, y-sz*0.7); ctx.lineTo(x, y-sz*1.5); ctx.lineTo(x+sz+1, y-sz*0.7); ctx.fill(); break;
+                case 'market': ctx.fillRect(x-sz*1.5, y-sz*0.6, sz*3, sz*1.2); ctx.fillStyle='#ffffff'; ctx.fillRect(x-sz*1.5+1, y-sz*0.6+1, sz*3-2, sz*1.2-2); ctx.fillStyle='#000000'; for(let i=-1;i<=1;i++) ctx.fillRect(x+i*sz*0.7-1, y-sz*0.4, 2, sz*0.4); break;
+                case 'forum': ctx.fillRect(x-sz*1.8, y-sz, sz*3.6, sz*2); ctx.fillStyle='#ffffff'; ctx.fillRect(x-sz*1.8+1, y-sz+1, sz*3.6-2, sz*2-2); ctx.fillStyle='#000000'; for(let col=-2;col<=2;col++) ctx.fillRect(x+col*sz*0.55-1.5, y-sz-3, 3, sz+3); break;
+                case 'villa': ctx.fillRect(x-sz*1.3, y-sz*0.8, sz*2.6, sz*1.6); ctx.fillStyle='#ffffff'; ctx.fillRect(x-sz*1.3+1, y-sz*0.8+1, sz*2.6-2, sz*1.6-2); break;
+                case 'aqueduct': for(let i=-2;i<=2;i++){ctx.fillStyle='#000000'; ctx.fillRect(x+i*sz*0.8-2, y-sz*1.2, 4, sz*1.2); ctx.fillRect(x+i*sz*0.8-sz*0.3, y-sz*1.2-2, sz*0.6, 4);} break;
+                case 'castle': ctx.fillRect(x-sz*2, y-sz*1.5, sz*4, sz*3); ctx.fillStyle='#ffffff'; ctx.fillRect(x-sz*2+2, y-sz*1.5+2, sz*4-4, sz*3-4); ctx.fillStyle='#000000'; for(let cx2=-1;cx2<=1;cx2+=2){ctx.fillRect(x+cx2*sz*1.2-sz*0.3, y-sz*2.2, sz*0.6, sz*0.7); for(let cr=0;cr<2;cr++) ctx.fillRect(x+cx2*sz*1.2-sz*0.2+cr*sz*0.3, y-sz*2.2-sz*0.25, sz*0.2, sz*0.25);} break;
+                case 'church': ctx.fillRect(x-sz, y-sz*1.5, sz*2, sz*3); ctx.fillStyle='#ffffff'; ctx.fillRect(x-sz+1, y-sz*1.5+1, sz*2-2, sz*3-2); ctx.fillStyle='#000000'; ctx.fillRect(x-sz*0.3, y-sz*2.5, sz*0.6, sz*1); ctx.beginPath(); ctx.moveTo(x-sz*0.5, y-sz*2.5); ctx.lineTo(x, y-sz*3.2); ctx.lineTo(x+sz*0.5, y-sz*2.5); ctx.fill(); break;
+                case 'cottage': ctx.fillRect(x-sz, y-sz*0.6, sz*2, sz*1.2); ctx.fillStyle='#ffffff'; ctx.fillRect(x-sz+1, y-sz*0.6+1, sz*2-2, sz*1.2-2); break;
+                case 'palace': ctx.fillRect(x-sz*2.5, y-sz*1.5, sz*5, sz*3); ctx.fillStyle='#ffffff'; ctx.fillRect(x-sz*2.5+2, y-sz*1.5+2, sz*5-4, sz*3-4); break;
+                case 'university': ctx.fillRect(x-sz*2, y-sz*1.2, sz*4, sz*2.4); ctx.fillStyle='#ffffff'; ctx.fillRect(x-sz*2+1, y-sz*1.2+1, sz*4-2, sz*2.4-2); ctx.fillStyle='#000000'; ctx.fillRect(x-sz*0.4, y-sz*1.8, sz*0.8, sz*0.6); break;
+                case 'shipyard': ctx.fillRect(x-sz*2, y-sz, sz*4, sz*2); ctx.fillStyle='#ffffff'; ctx.fillRect(x-sz*2+1, y-sz+1, sz*4-2, sz*2-2); ctx.fillStyle='#000000'; ctx.beginPath(); ctx.moveTo(x+sz*1.5, y-sz*0.5); ctx.lineTo(x+sz*3, y); ctx.lineTo(x+sz*1.5, y+sz*0.5); ctx.fill(); break;
+                case 'factory': ctx.fillRect(x-sz*2, y-sz*2, sz*4, sz*4); ctx.fillStyle='#ffffff'; ctx.fillRect(x-sz*2+1, y-sz*2+1, sz*4-2, sz*4-2); ctx.fillStyle='#000000'; ctx.fillRect(x-sz*0.5, y-sz*3.5, sz, sz*1.5); ctx.fillRect(x+sz*0.8, y-sz*3, sz*0.7, sz*1); break;
+                case 'tenement': ctx.fillRect(x-sz*1.5, y-sz*3, sz*3, sz*6); ctx.fillStyle='#ffffff'; ctx.fillRect(x-sz*1.5+1, y-sz*3+1, sz*3-2, sz*6-2); for(let row=0; row<4; row++){ctx.fillStyle='#000000'; ctx.fillRect(x-sz*1.2, y-sz*2.5+row*sz*1.2, sz*0.8, sz*0.5); ctx.fillRect(x+sz*0.4, y-sz*2.5+row*sz*1.2, sz*0.8, sz*0.5);} break;
+                case 'station': ctx.fillRect(x-sz*2.5, y-sz, sz*5, sz*2); ctx.fillStyle='#ffffff'; ctx.fillRect(x-sz*2.5+1, y-sz+1, sz*5-2, sz*2-2); ctx.fillStyle='#000000'; ctx.fillRect(x-sz*0.4, y-sz*1.8, sz*0.8, sz*0.8); break;
+                case 'skyscraper': ctx.fillRect(x-sz, y-sz*5, sz*2, sz*10); ctx.fillStyle='#ffffff'; ctx.fillRect(x-sz+1, y-sz*5+1, sz*2-2, sz*10-2); for(let fl=0; fl<6; fl++){ctx.fillStyle='#000000'; ctx.fillRect(x-sz*0.7, y-sz*4+fl*sz*1.4, sz*1.4, sz*0.4);} break;
+                case 'office': ctx.fillRect(x-sz*1.5, y-sz*3, sz*3, sz*6); ctx.fillStyle='#ffffff'; ctx.fillRect(x-sz*1.5+1, y-sz*3+1, sz*3-2, sz*6-2); break;
+                case 'datacenter': ctx.fillRect(x-sz*2, y-sz*1.5, sz*4, sz*3); ctx.fillStyle='#ffffff'; ctx.fillRect(x-sz*2+1, y-sz*1.5+1, sz*4-2, sz*3-2); ctx.fillStyle='#000000'; for(let dot=0; dot<6; dot++){const dx2=(dot%3-1)*sz*0.8; const dy2=(Math.floor(dot/3)-0.5)*sz; ctx.fillRect(x+dx2-1, y+dy2-1, 2, 2);} break;
+                case 'apartment': ctx.fillRect(x-sz*1.2, y-sz*3.5, sz*2.4, sz*7); ctx.fillStyle='#ffffff'; ctx.fillRect(x-sz*1.2+1, y-sz*3.5+1, sz*2.4-2, sz*7-2); break;
+                case 'spaceport': ctx.fillRect(x-sz*3, y-sz, sz*6, sz*2); ctx.fillStyle='#ffffff'; ctx.fillRect(x-sz*3+1, y-sz+1, sz*6-2, sz*2-2); ctx.fillStyle='#000000'; ctx.beginPath(); ctx.arc(x, y-sz*0.5, sz*1.8, 0, Math.PI*2); ctx.fill(); ctx.fillStyle='#ffffff'; ctx.beginPath(); ctx.arc(x, y-sz*0.5, sz*1.2, 0, Math.PI*2); ctx.fill(); break;
+                case 'dome': ctx.fillStyle='#000000'; ctx.beginPath(); ctx.arc(x, y, sz*2.5, 0, Math.PI); ctx.fill(); ctx.fillStyle='#ffffff'; ctx.beginPath(); ctx.arc(x, y, sz*2.3, 0, Math.PI); ctx.fill(); ctx.fillStyle='#000000'; ctx.fillRect(x-sz*2.5, y-1, sz*5, sz*2); break;
+                case 'lasertower': ctx.fillRect(x-sz*0.5, y-sz*5, sz, sz*6); ctx.fillStyle='#ffffff'; ctx.fillRect(x-sz*0.3, y-sz*4.5, sz*0.6, sz*5); ctx.fillStyle='#000000'; ctx.beginPath(); ctx.arc(x, y-sz*5, sz*0.8, 0, Math.PI*2); ctx.fill(); break;
+                case 'habitat': ctx.fillRect(x-sz*1.5, y-sz*2, sz*3, sz*4); ctx.fillStyle='#ffffff'; ctx.fillRect(x-sz*1.5+1, y-sz*2+1, sz*3-2, sz*4-2); break;
+                default: ctx.fillRect(x-sz, y-sz, sz*2, sz*2);
+            }
+        }
+
+        function drawSettlements() {
+            for (let s of settlements) {
+                for (let b of s.buildings) drawBuilding(b, s);
+                ctx.fillStyle='#000000'; ctx.beginPath(); ctx.arc(s.x, s.y, 3+s.size*1.5, 0, Math.PI*2); ctx.fill();
+            }
+        }
+
+        function drawAgents() {
+            ctx.fillStyle='#000000';
+            for (let a of agents) ctx.fillRect(a.x-1, a.y-1, 2, 2);
+        }
+
+        function drawRoads() {
+            ctx.strokeStyle='#000000'; ctx.setLineDash([]);
+            for (let r of roads) {
+                ctx.lineWidth = Math.max(0.5, Math.min(r.width, 3));
+                ctx.beginPath(); ctx.moveTo(r.x1, r.y1); ctx.lineTo(r.x2, r.y2); ctx.stroke();
+            }
+            ctx.lineWidth=1;
+        }
+
+        function drawWars() {
+            for (let w of wars) {
+                const s1=settlements[w.attacker], s2=settlements[w.defender];
+                if (!s1 || !s2) continue;
+                ctx.strokeStyle='#000000'; ctx.lineWidth=2.5; ctx.setLineDash([6,6]);
+                ctx.beginPath(); ctx.moveTo(s1.x, s1.y); ctx.lineTo(s2.x, s2.y); ctx.stroke();
+                ctx.setLineDash([]);
+                const mx=(s1.x+s2.x)/2, my=(s1.y+s2.y)/2;
+                ctx.font='18px "Courier New"'; ctx.fillStyle='#000000'; ctx.fillText('⚔️', mx-12, my-6);
+            }
+        }
+
+        function drawEvents() {
+            for (let e of events) {
+                if (e.type==='flood') {
+                    const progress = 1 - (e.timer / e.maxTimer);
+                    const dropY = e.y + progress * 80;
+                    ctx.fillStyle='#000000'; ctx.beginPath(); ctx.ellipse(e.x, dropY, 15, 22, 0, 0, Math.PI*2); ctx.fill();
+                    ctx.fillStyle='#ffffff'; ctx.beginPath(); ctx.ellipse(e.x, dropY, 12, 19, 0, 0, Math.PI*2); ctx.fill();
+                    ctx.fillStyle='#000000'; ctx.beginPath(); ctx.arc(e.x, dropY-10, 3, 0, Math.PI*2); ctx.fill();
+                } else if (e.type==='plague') {
+                    const s = settlements[e.affectedCityId];
+                    if (!s) continue;
+                    for (let i=0; i<8; i++) {
+                        const angle = (i/8)*Math.PI*2 + e.timer*2;
+                        const dist = 10 + Math.sin(e.timer*5 + i) * 4;
+                        const px = s.x + Math.cos(angle)*dist, py = s.y + Math.sin(angle)*dist;
+                        ctx.strokeStyle='#000000'; ctx.lineWidth=1.5;
+                        ctx.beginPath(); ctx.moveTo(px-3, py-3); ctx.lineTo(px+3, py+3);
+                        ctx.moveTo(px+3, py-3); ctx.lineTo(px-3, py+3); ctx.stroke();
+                    }
+                }
+            }
+        }
+
+        function drawNotifications() {
+            if (notifications.length===0) return;
+            ctx.fillStyle='#000000'; ctx.font='bold 13px "Courier New"'; ctx.textAlign='center';
+            const yBase = 70;
+            for (let i=0; i<notifications.length; i++) {
+                const alpha = Math.min(1, notifications[i].timer / 2);
+                ctx.globalAlpha = alpha;
+                ctx.fillStyle='#ffffff'; ctx.fillRect(W/2-200, yBase+i*22-8, 400, 18);
+                ctx.fillStyle='#000000'; ctx.fillText(notifications[i].text, W/2, yBase+i*22+4);
+            }
+            ctx.globalAlpha=1; ctx.textAlign='start';
+        }
+
+        function drawUI() {
+            ctx.strokeStyle='rgba(0,0,0,0.06)'; ctx.lineWidth=0.5;
+            const gridSize=20;
+            for (let gx=toothCenterX-toothRadiusX; gx<=toothCenterX+toothRadiusX; gx+=gridSize) {
+                for (let gy=toothCenterY-toothRadiusY; gy<=toothCenterY+toothRadiusY; gy+=gridSize) {
+                    if (isInsideTooth(gx, gy)) {
+                        ctx.beginPath(); ctx.arc(gx, gy, 0.8, 0, Math.PI*2); ctx.fillStyle='rgba(0,0,0,0.05)'; ctx.fill();
+                    }
+                }
+            }
+        }
+
+        function drawPhaseTransitionEffect() {
+            if (!phaseTransitioning) return;
+            const alpha = Math.min(transitionTimer / TRANSITION_DURATION, 1);
+            const flashAlpha = Math.abs(Math.sin(transitionTimer*8)) * alpha;
+            ctx.fillStyle = `rgba(255,255,255,${flashAlpha*0.6})`; ctx.fillRect(0,0,W,H);
+            if (transitionTimer > TRANSITION_DURATION*0.3) {
+                ctx.fillStyle = `rgba(0,0,0,${alpha})`; ctx.font='bold 20px "Courier New", monospace'; ctx.textAlign='center';
+                const v = selectedVariations[currentPhase];
+                const label = v ? v.icon + ' ' + v.name : phaseNames[currentPhase];
+                ctx.fillText(label, W/2, H/2-30);
+                if (v) { ctx.font='13px "Courier New", monospace'; ctx.fillText(v.desc, W/2, H/2+10); }
+                ctx.textAlign='start';
+            }
+        }
+
+        function render() {
+            ctx.clearRect(0,0,W,H);
+            ctx.fillStyle='#000000'; ctx.fillRect(0,0,W,H);
+            ctx.fillStyle='#222222';
+            for (let i=0; i<80; i++) {
+                const sx = (i*173+41)%W, sy=(i*257+83)%H;
+                if (!isInsideTooth(sx, sy)) ctx.fillRect(sx, sy, 1, 1);
+            }
+            drawToothOutline(); drawUI(); drawRoads(); drawSettlements(); drawAgents();
+            drawWars(); drawEvents(); drawNotifications(); drawPhaseTransitionEffect();
+            ctx.strokeStyle='#ffffff'; ctx.lineWidth=2;
+            ctx.strokeRect(5,5,W-10,H-10); ctx.strokeRect(8,8,W-16,H-16);
+        }
+
+        // ============= GAME LOOP =============
+        let lastTime = performance.now();
+        let mouseX=0, mouseY=0;
+        let eventTimer = 120 + Math.random()*100;
+
+        let infoTimeout = null;
+        function showInfo(text) {
+            infoBar.textContent = text;
+            if (infoTimeout) clearTimeout(infoTimeout);
+            infoTimeout = setTimeout(() => { infoBar.textContent = 'Tap a city for details'; }, 4000);
+        }
+
+        function update(dt) {
+            const clampedDt = Math.min(dt, 0.1);
+            if (phaseTransitioning) {
+                transitionTimer -= clampedDt;
+                if (transitionTimer <= 0) { phaseTransitioning = false; transitionTimer = 0; }
+            } else {
+                phaseTimeRemaining -= clampedDt;
+                if (phaseTimeRemaining <= 0) advancePhase();
+            }
+
+            for (let s of settlements) {
+                s.population += (0.1 + currentPhase*0.1) * clampedDt;
+            }
+
+            for (let s of settlements) s.updateBuildings();
+            totalPopulation = settlements.reduce((sum,s) => sum + s.getPopulation(), 0);
+            adjustAgents();
+
+            for (let a of agents) a.update(clampedDt);
+            updateRoads();
+            updateWars(clampedDt);
+            updateNotifications(clampedDt);
+            checkWarStart(clampedDt);
+
+            eventTimer -= clampedDt;
+            if (eventTimer <= 0) {
+                triggerRandomEvent();
+                eventTimer = 120 + Math.random()*100;
+            }
+            updateEvents(clampedDt);
+
+            const mins = Math.floor(Math.max(0, phaseTimeRemaining) / 60);
+            const secs = Math.floor(Math.max(0, phaseTimeRemaining) % 60);
+            timerTextEl.textContent = mins + ':' + (secs<10?'0':'') + secs;
+            const progress = Math.max(0, phaseTimeRemaining / phaseDuration);
+            timerBarInner.style.width = (progress*100) + '%';
+            const v = selectedVariations[currentPhase];
+            phaseNameEl.textContent = phaseNames[currentPhase] + (v ? ' — ' + v.icon + ' ' + v.name : '');
+            popCountEl.textContent = totalPopulation;
+        }
+
+        // ============= TOUCH / MOUSE EVENTS =============
+        function handleTap(e) {
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            const sx = canvas.width / rect.width, sy = canvas.height / rect.height;
+            let clientX, clientY;
+            if (e.touches) {
+                clientX = e.touches[0].clientX;
+                clientY = e.touches[0].clientY;
+            } else {
+                clientX = e.clientX;
+                clientY = e.clientY;
+            }
+            const cx = (clientX - rect.left) * sx;
+            const cy = (clientY - rect.top) * sy;
+
+            let found = false;
+            for (let s of settlements) {
+                if (Math.hypot(cx - s.x, cy - s.y) < s.size*25 + 15) {
+                    const info = `${s.getFullName()} | Pop: ${s.getPopulation()} | Buildings: ${s.buildings.length} | ${s.faith.icon} ${s.faith.name} | ${s.economy.icon} ${s.economy.name}`;
+                    showInfo(info);
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                phaseTransitioning = true;
+                transitionTimer = 0.4;
+                infoBar.textContent = 'Phase transition triggered!';
+                if (infoTimeout) clearTimeout(infoTimeout);
+                infoTimeout = setTimeout(() => { infoBar.textContent = 'Tap a city for details'; }, 2000);
+            }
+        }
+
+        canvas.addEventListener('touchstart', handleTap, {passive:false});
+        canvas.addEventListener('click', handleTap);
+
+        canvas.addEventListener('mousemove', (e) => {
+            const rect = canvas.getBoundingClientRect();
+            const sx = canvas.width / rect.width, sy = canvas.height / rect.height;
+            const mx = (e.clientX - rect.left)*sx, my = (e.clientY - rect.top)*sy;
+            let found = false;
+            for (let s of settlements) {
+                if (Math.hypot(mx - s.x, my - s.y) < s.size*25 + 15) {
+                    tooltip.style.display = 'block';
+                    tooltip.style.left = (e.clientX + 15) + 'px';
+                    tooltip.style.top = (e.clientY - 30) + 'px';
+                    tooltip.textContent = `${s.getFullName()} | Pop: ${s.getPopulation()} | ${s.faith.icon} ${s.faith.name}`;
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) tooltip.style.display = 'none';
+        });
+        canvas.addEventListener('mouseleave', () => { tooltip.style.display = 'none'; });
+
+        // ============= RESET =============
+        function resetGame() {
+            currentPhase = 0; phaseTimeRemaining = phaseDuration; phaseTransitioning = false; transitionTimer = 0;
+            settlements = []; agents = []; roads = []; wars = []; notifications = []; events = [];
+            pickAllVariations(); createSettlements(); createAgents(); updateRoads();
+            totalPopulation = settlements.reduce((sum,s) => sum + s.getPopulation(), 0);
+            phaseTransitioning = true; transitionTimer = TRANSITION_DURATION;
+            eventTimer = 120 + Math.random()*100;
+            lastTime = performance.now();
+            infoBar.textContent = 'Game reset';
+            setTimeout(() => { infoBar.textContent = 'Tap a city for details'; }, 2000);
+        }
+        window.resetGame = resetGame;
+
+        function init() {
+            pickAllVariations(); createSettlements(); createAgents(); updateRoads();
+            totalPopulation = settlements.reduce((sum,s) => sum + s.getPopulation(), 0);
+            phaseTimeRemaining = phaseDuration; phaseTransitioning = true; transitionTimer = TRANSITION_DURATION;
+            eventTimer = 120 + Math.random()*100;
+            lastTime = performance.now();
+            requestAnimationFrame(gameLoop);
+        }
+
+        function gameLoop(timestamp) {
+            let dt = (timestamp - lastTime) / 1000;
+            if (dt <= 0) dt = 0.016;
+            lastTime = timestamp;
+            update(dt * gameSpeed);
+            render();
+            requestAnimationFrame(gameLoop);
+        }
+        init();
+    })();
+</script>
+</body>
+</html>

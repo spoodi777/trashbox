@@ -1,0 +1,807 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Trashbox — Fishing</title>
+    <style>
+        * { margin:0; padding:0; box-sizing:border-box; user-select:none; -webkit-tap-highlight-color:transparent; }
+        body { background:#000; display:flex; justify-content:center; align-items:center; height:100vh; width:100vw; overflow:hidden; font-family:'Courier New', monospace; touch-action:none; }
+        canvas { display:block; width:100vw; height:100vh; background:#fff; touch-action:none; cursor:pointer; }
+    </style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+    (function() {
+        'use strict';
+
+        const canvas = document.getElementById('c');
+        const ctx = canvas.getContext('2d');
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        window.addEventListener('orientationchange', function() { setTimeout(resize, 300); });
+        resize();
+
+        // ---- состояния ----
+        const STATE = { FISH:0, SHOP:1, SUMMARY:2, NIGHT:3 };
+        let state = STATE.FISH;
+        let money = 50;
+        let inventory = {
+            baits: { worm:5, corn:3, live:1, lure:1 },
+            food: { sandwich:2, pie:0 }, // яблоко убрал
+            beer: 2,
+            coffee: 1
+        };
+        let currentBait = 'worm';
+        const DAY_START = 6 * 60;
+        const NIGHT_START = 21 * 60;
+        const DAY_END = 22 * 60;
+        let time = DAY_START;
+        const TIME_SPEED = 1.1;
+        let boredom = 20, hunger = 25, sleepiness = 15;
+        const MAX_STAT = 100;
+        const BOREDOM_RATE = 0.15, HUNGER_RATE = 0.12, SLEEPINESS_RATE = 0.05;
+        let weather = 'clear', weatherCounter = 0;
+        let nightTimer = 0;
+        let dailyFishCaught = 0;
+        let dailyEarnings = 0;
+
+        const FISH_TYPES = {
+            roach: { name:'Roach', price:8, strength:0.4 },
+            perch: { name:'Perch', price:12, strength:0.6 },
+            carp: { name:'Carp', price:15, strength:0.7 },
+            tench: { name:'Tench', price:10, strength:0.5 },
+            pike: { name:'Pike', price:25, strength:0.9 },
+            zander: { name:'Zander', price:30, strength:0.95 },
+            catfish: { name:'Catfish', price:40, strength:1.2 },
+            trout: { name:'Trout', price:50, strength:0.8 }
+        };
+        const BAIT_TABLE = {
+            worm: { roach:60, perch:30, pike:10 },
+            corn: { roach:40, carp:50, tench:10 },
+            live: { pike:40, catfish:30, zander:20, trout:10 },
+            lure: { trout:40, zander:30, catfish:20, pike:10 }
+        };
+        const BAIT_NAMES = { worm:'Worm', corn:'Corn', live:'Live', lure:'Lure' };
+
+        let fishing = {
+            state: 'idle',
+            bobX: 0, bobY: 0,
+            castStartX: 0, castStartY: 0,
+            castTargetX: 0, castTargetY: 0,
+            castDuration: 0.6,
+            castingTimer: 0,
+            biteTimer: 0,
+            fishType: null,
+            strength: 0,
+            progress: 0
+        };
+        let catchMessage = '', catchMessageTimer = 0, isCatchMessage = true;
+        const SNAG_CHANCE = 0.3;
+
+        let audioCtx;
+        function initAudio() { if (!audioCtx) audioCtx = new (window.AudioContext||window.webkitAudioContext)(); }
+        function beep(f,d,t,v) {
+            t = t || 'square'; v = v || 0.04;
+            if (!audioCtx) return;
+            try {
+                const o = audioCtx.createOscillator();
+                const g = audioCtx.createGain();
+                o.type = t;
+                o.frequency.value = f;
+                g.gain.setValueAtTime(v, audioCtx.currentTime);
+                g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + d);
+                o.connect(g);
+                g.connect(audioCtx.destination);
+                o.start();
+                o.stop(audioCtx.currentTime + d);
+            } catch(e) {}
+        }
+        function sfxCast() { beep(300,0.1,'triangle'); }
+        function sfxBite() { beep(500,0.08); setTimeout(function(){ beep(600,0.08); },100); }
+        function sfxReel() { beep(200,0.06,'sawtooth'); }
+        function sfxCatch() { beep(700,0.1); beep(900,0.1); }
+        function sfxLost() { beep(150,0.3,'sawtooth'); }
+
+        function fmtTime() {
+            var h = Math.floor(time/60) % 24;
+            var m = Math.floor(time % 60);
+            return (h<10?'0':'') + h + ':' + (m<10?'0':'') + m;
+        }
+        function isDay() { return time >= DAY_START && time < DAY_END; }
+        function isNightDisplay() { return time >= NIGHT_START || time < DAY_START; }
+
+        function switchBaitSilent() {
+            var baits = ['worm','corn','live','lure'];
+            var idx = baits.indexOf(currentBait);
+            for (var i=1; i<=4; i++) {
+                var next = (idx + i) % 4;
+                if (inventory.baits[baits[next]] > 0) {
+                    currentBait = baits[next];
+                    return true;
+                }
+            }
+            return false;
+        }
+        function switchBait() {
+            var baits = ['worm','corn','live','lure'];
+            var idx = baits.indexOf(currentBait);
+            for (var i=1; i<=4; i++) {
+                var next = (idx + i) % 4;
+                if (inventory.baits[baits[next]] > 0) {
+                    currentBait = baits[next];
+                    return;
+                }
+            }
+        }
+        function startNightTransition() {
+            state = STATE.NIGHT;
+            nightTimer = 3.0;
+            time = DAY_END;
+        }
+        function endDay() {
+            state = STATE.SUMMARY;
+        }
+        function startNewDay() {
+            time = DAY_START;
+            sleepiness = Math.max(0, sleepiness - 45);
+            hunger = Math.min(MAX_STAT, hunger + 15);
+            boredom = Math.min(MAX_STAT, boredom + 10);
+            var w = ['clear','clear','rain','waves'];
+            weather = w[Math.floor(Math.random()*4)];
+            fishing.state = 'idle';
+            dailyFishCaught = 0;
+            dailyEarnings = 0;
+            state = STATE.FISH;
+        }
+
+        function reelIn(amount) {
+            if (state !== STATE.FISH) return;
+            if (fishing.state === 'bite') {
+                fishing.state = 'reeling';
+                fishing.progress = 15;
+                var table = BAIT_TABLE[currentBait];
+                var r = Math.random() * 100;
+                var cum = 0;
+                var found = false;
+                for (var fish in table) {
+                    if (table.hasOwnProperty(fish)) {
+                        cum += table[fish];
+                        if (r <= cum) {
+                            fishing.fishType = fish;
+                            found = true;
+                            break;
+                        }
+                    }
+                }
+                if (!found) fishing.fishType = 'roach';
+                fishing.strength = FISH_TYPES[fishing.fishType].strength;
+                sfxReel();
+            }
+            if (fishing.state === 'reeling') {
+                fishing.progress += amount;
+                if (fishing.progress >= 100) {
+                    if (Math.random() < SNAG_CHANCE) {
+                        inventory.baits[currentBait] = Math.max(0, inventory.baits[currentBait] - 1);
+                        if (inventory.baits[currentBait] === 0) switchBaitSilent();
+                        catchMessage = 'Snagged!';
+                        isCatchMessage = false;
+                        catchMessageTimer = 2.0;
+                        fishing.state = 'idle';
+                        sfxLost();
+                        return;
+                    }
+                    var caught = fishing.fishType;
+                    var price = FISH_TYPES[caught].price;
+                    money += price;
+                    dailyEarnings += price;
+                    dailyFishCaught++;
+                    inventory.baits[currentBait] = Math.max(0, inventory.baits[currentBait] - 1);
+                    if (inventory.baits[currentBait] === 0) switchBaitSilent();
+                    catchMessage = FISH_TYPES[caught].name;
+                    isCatchMessage = true;
+                    catchMessageTimer = 2.0;
+                    fishing.state = 'idle';
+                    sfxCatch();
+                }
+            }
+        }
+
+        function clampBobber() {
+            var W = canvas.width, H = canvas.height;
+            if (fishing.bobX < 25) fishing.bobX = 25;
+            if (fishing.bobX > W - 25) fishing.bobX = W - 25;
+            if (fishing.bobY < H*0.48) fishing.bobY = H*0.48;
+            if (fishing.bobY > H - 35) fishing.bobY = H - 35;
+        }
+
+        function castBobber(targetX, targetY) {
+            if (fishing.state !== 'idle' || !isDay() || state !== STATE.FISH) return;
+            if (inventory.baits[currentBait] <= 0) {
+                var switched = switchBaitSilent();
+                if (!switched) {
+                    catchMessage = 'No bait!';
+                    isCatchMessage = false;
+                    catchMessageTimer = 1.5;
+                    return;
+                }
+            }
+            var W = canvas.width, H = canvas.height;
+            var startX = W * 0.32 - 15;
+            var startY = H - 35 - 175;
+            var clampedX = Math.max(25, Math.min(W - 25, targetX));
+            var clampedY = Math.max(H * 0.48, Math.min(H - 35, targetY));
+
+            fishing.state = 'casting';
+            fishing.castStartX = startX;
+            fishing.castStartY = startY;
+            fishing.castTargetX = clampedX;
+            fishing.castTargetY = clampedY;
+            fishing.castDuration = 0.6;
+            fishing.castingTimer = fishing.castDuration;
+            sfxCast();
+        }
+
+        // ---- отрисовка ----
+        function draw() {
+            var W = canvas.width, H = canvas.height;
+            ctx.clearRect(0, 0, W, H);
+            if (state === STATE.SHOP) drawShop(W, H);
+            else if (state === STATE.SUMMARY) drawSummary(W, H);
+            else if (state === STATE.NIGHT) drawNight(W, H);
+            else drawGame(W, H);
+        }
+
+        function drawCelestialBodies(W, H) {
+            var now = time;
+            var centerX = W / 2;
+            if (now >= DAY_START && now < NIGHT_START) {
+                var t = (now - DAY_START) / (NIGHT_START - DAY_START);
+                var y = 145 - Math.sin(t * Math.PI) * 115;
+                ctx.fillStyle = '#000';
+                ctx.beginPath(); ctx.arc(centerX, y, 18, 0, Math.PI*2); ctx.fill();
+                ctx.strokeStyle = '#000';
+                ctx.lineWidth = 2;
+                for (var i=0; i<8; i++) {
+                    var angle = (i/8)*Math.PI*2;
+                    ctx.beginPath();
+                    ctx.moveTo(centerX + Math.cos(angle)*18, y + Math.sin(angle)*18);
+                    ctx.lineTo(centerX + Math.cos(angle)*24, y + Math.sin(angle)*24);
+                    ctx.stroke();
+                }
+            } else {
+                var t2;
+                if (now >= NIGHT_START) t2 = (now - NIGHT_START) / (24*60 - NIGHT_START + DAY_START);
+                else t2 = (now + (24*60 - NIGHT_START)) / (24*60 - NIGHT_START + DAY_START);
+                t2 = Math.min(1, Math.max(0, t2));
+                var y2 = 145 - Math.sin(t2 * Math.PI) * 115;
+                ctx.fillStyle = '#ddd';
+                ctx.beginPath(); ctx.arc(centerX, y2, 16, 0, Math.PI*2); ctx.fill();
+                ctx.fillStyle = '#000';
+                ctx.beginPath(); ctx.arc(centerX + 6, y2 - 4, 14, 0, Math.PI*2); ctx.fill();
+            }
+        }
+
+        function drawGame(W, H) {
+            if (!isNightDisplay()) {
+                ctx.fillStyle = '#f0f0f0';
+                ctx.fillRect(0, 0, W, 160);
+            } else {
+                ctx.fillStyle = '#111';
+                ctx.fillRect(0, 0, W, 160);
+                ctx.fillStyle = '#ccc';
+                for (var i=0; i<40; i++) {
+                    var x = (i*37)%W, y = (i*53 + Date.now()*0.01)%150;
+                    ctx.fillRect(x, y, 2, 2);
+                }
+            }
+            drawCelestialBodies(W, H);
+
+            ctx.fillStyle = '#eee';
+            ctx.fillRect(0, 160, W, H-160);
+            ctx.strokeStyle = '#000';
+            ctx.lineWidth = 1.2;
+            for (var yw = 165; yw < H-40; yw += 18) {
+                ctx.beginPath();
+                for (var xw = 0; xw < W; xw += 12) {
+                    var wave = Math.sin(xw*0.02 + Date.now()*0.004 + yw*0.05) * (weather==='waves'?3:1.5);
+                    if (xw===0) ctx.moveTo(xw, yw+wave);
+                    else ctx.lineTo(xw, yw+wave);
+                }
+                ctx.stroke();
+            }
+
+            drawBoat(W, H);
+            drawRod(W, H);
+
+            if (fishing.state !== 'idle') {
+                clampBobber();
+                var bx = fishing.bobX, by = fishing.bobY;
+                if (fishing.state === 'bite' || fishing.state === 'reeling') {
+                    bx += Math.sin(Date.now()*0.3)*5;
+                    by += Math.cos(Date.now()*0.3)*5;
+                }
+                ctx.fillStyle = '#000';
+                ctx.beginPath(); ctx.arc(bx, by, 5, 0, Math.PI*2); ctx.fill();
+                ctx.beginPath(); ctx.moveTo(bx, by-5); ctx.lineTo(bx, by-16); ctx.lineWidth = 1.2; ctx.stroke();
+                for (var r=10; r<22; r+=5) { ctx.beginPath(); ctx.arc(bx, by, r, 0, Math.PI*2); ctx.stroke(); }
+            }
+
+            if (fishing.state === 'reeling') {
+                var pct = fishing.progress / 100;
+                ctx.fillStyle = '#000';
+                ctx.fillRect(W/2-70, 130, 140, 14);
+                ctx.strokeRect(W/2-70, 130, 140, 14);
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(W/2-70, 130, 140*pct, 14);
+                ctx.font = '12px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText(FISH_TYPES[fishing.fishType].name + ' (' + Math.floor(fishing.progress) + '%)', W/2, 125);
+            }
+
+            if (catchMessageTimer > 0) {
+                ctx.font = 'bold 22px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillStyle = '#000';
+                var displayText = isCatchMessage ? 'Caught: ' + catchMessage : catchMessage;
+                ctx.fillText(displayText, W/2, H/2 - 40);
+                catchMessageTimer -= 0.016;
+                if (catchMessageTimer < 0) catchMessage = '';
+            }
+
+            var panelY = H - 100;
+            ctx.fillStyle = '#f0f0f0';
+            ctx.fillRect(0, panelY, W, 100);
+            ctx.strokeStyle = '#000';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(0, panelY, W, 100);
+
+            ctx.textAlign = 'left';
+            ctx.font = '13px monospace';
+            ctx.fillStyle = '#000';
+            ctx.fillText('Bored: ' + Math.floor(boredom), 10, panelY + 18);
+            ctx.fillText('Hunger: ' + Math.floor(hunger), 10, panelY + 36);
+            ctx.fillText('Sleep: ' + Math.floor(sleepiness), 10, panelY + 54);
+
+            ctx.textAlign = 'right';
+            ctx.font = 'bold 18px monospace';
+            ctx.fillText(fmtTime(), W - 15, panelY + 25);
+            ctx.font = '14px monospace';
+            ctx.fillText('$' + money, W - 15, panelY + 55);
+
+            var baitRect = { x: W - 150, y: panelY + 28, w: 120, h: 32 };
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(baitRect.x, baitRect.y, baitRect.w, baitRect.h);
+            ctx.strokeStyle = '#000';
+            ctx.strokeRect(baitRect.x, baitRect.y, baitRect.w, baitRect.h);
+            ctx.fillStyle = '#000';
+            ctx.textAlign = 'center';
+            ctx.font = '14px monospace';
+            ctx.fillText(BAIT_NAMES[currentBait] + ' (' + inventory.baits[currentBait] + ')', baitRect.x + baitRect.w/2, baitRect.y + 22);
+            window._baitRect = baitRect;
+
+            var reelBtn = { x: 150, y: panelY + 14, w: 100, h: 56 };
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(reelBtn.x, reelBtn.y, reelBtn.w, reelBtn.h);
+            ctx.strokeStyle = '#000';
+            ctx.strokeRect(reelBtn.x, reelBtn.y, reelBtn.w, reelBtn.h);
+            ctx.fillStyle = '#000';
+            ctx.textAlign = 'center';
+            ctx.font = 'bold 18px monospace';
+            ctx.fillText('REEL', reelBtn.x + reelBtn.w/2, reelBtn.y + 35);
+            window._reelBtn = reelBtn;
+
+            var actions = [
+                { label: 'Shop', x: 270, w: 60 },
+                { label: 'Food', x: 340, w: 55 },
+                { label: 'Beer', x: 405, w: 55 },
+                { label: 'Coffee', x: 470, w: 60 }
+            ];
+            var startX = 270;
+            var totalWidth = 0;
+            for (var a_i=0; a_i<actions.length; a_i++) totalWidth += actions[a_i].w + 5;
+            if (startX + totalWidth > W - 10) {
+                startX = W - totalWidth - 10;
+            }
+            for (var a_i2=0; a_i2<actions.length; a_i2++) {
+                var a = actions[a_i2];
+                var bx = startX + a_i2 * (a.w + 5);
+                var by = panelY + 48;
+                var bw = a.w, bh = 34;
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(bx, by, bw, bh);
+                ctx.strokeStyle = '#000';
+                ctx.strokeRect(bx, by, bw, bh);
+                ctx.fillStyle = '#000';
+                ctx.textAlign = 'center';
+                ctx.font = '13px monospace';
+                ctx.fillText(a.label, bx + bw/2, by + 23);
+                a.rect = { x: bx, y: by, w: bw, h: bh };
+            }
+            window._actionButtons = actions;
+        }
+
+        function drawBoat(W, H) {
+            var boatY = H - 45;
+            var bottomW = W * 0.42, topW = W * 0.52;
+            var leftBottom = (W - bottomW)/2, rightBottom = (W + bottomW)/2;
+            var leftTop = (W - topW)/2, rightTop = (W + topW)/2;
+            ctx.fillStyle = '#eee';
+            ctx.strokeStyle = '#000';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(leftBottom, boatY);
+            ctx.lineTo(leftTop, boatY-12);
+            ctx.lineTo(rightTop, boatY-12);
+            ctx.lineTo(rightBottom, boatY);
+            ctx.closePath(); ctx.fill(); ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(leftBottom, boatY);
+            ctx.lineTo((leftBottom+rightBottom)/2, boatY+6);
+            ctx.lineTo(rightBottom, boatY); ctx.stroke();
+            var sx_arr = [W*0.38, W*0.5, W*0.62];
+            for (var s=0; s<sx_arr.length; s++) {
+                var sx = sx_arr[s];
+                ctx.beginPath(); ctx.moveTo(sx-12, boatY-6); ctx.lineTo(sx+12, boatY-6); ctx.stroke();
+            }
+            var ux_arr = [W*0.42, W*0.58];
+            for (var u=0; u<ux_arr.length; u++) {
+                var ux = ux_arr[u];
+                ctx.beginPath(); ctx.arc(ux, boatY-4, 5, 0, Math.PI); ctx.stroke();
+            }
+        }
+
+        function drawRod(W, H) {
+            var baseX = W*0.32, baseY = H-35;
+            ctx.strokeStyle = '#000';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(baseX, baseY);
+            ctx.quadraticCurveTo(baseX-45, baseY-90, baseX-15, baseY-175);
+            ctx.stroke();
+            for (var t=0.2; t<=0.9; t+=0.2) {
+                var x = baseX*(1-t) + (baseX-15)*t - 45*t*(1-t);
+                var y = baseY*(1-t) + (baseY-175)*t - 90*t*(1-t);
+                ctx.beginPath(); ctx.ellipse(x, y, 4, 2, 0, 0, Math.PI*2); ctx.stroke();
+            }
+            ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.arc(baseX-8, baseY-18, 7, 0, 2*Math.PI); ctx.stroke();
+            if (fishing.state !== 'idle') {
+                ctx.setLineDash([3,3]);
+                ctx.beginPath(); ctx.moveTo(baseX-15, baseY-175); ctx.lineTo(fishing.bobX, fishing.bobY);
+                ctx.stroke(); ctx.setLineDash([]);
+            }
+        }
+
+        // ---- МАГАЗИН БЕЗ ПРОКРУТКИ (всё влезает) ----
+        function drawShop(W, H) {
+            var margin = 10; // уменьшил отступы
+            var innerW = W - 2*margin;
+            var innerH = H - 2*margin;
+
+            ctx.save();
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(margin, margin, innerW, innerH);
+            ctx.strokeStyle = '#000';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(margin, margin, innerW, innerH);
+
+            var y = margin + 20;
+            ctx.fillStyle = '#000';
+            ctx.textAlign = 'center';
+            ctx.font = 'bold 20px monospace';
+            ctx.fillText('SHOP', W/2, y);
+            y += 22;
+            ctx.font = '16px monospace';
+            ctx.fillText('Money: ' + money, W/2, y);
+            y += 26;
+
+            ctx.textAlign = 'left';
+            ctx.font = '13px monospace';
+            var items = [
+                { name: 'Worm (5)', id: 'worm', cost: 5 },
+                { name: 'Corn (3)', id: 'corn', cost: 3 },
+                { name: 'Live (10)', id: 'live', cost: 10 },
+                { name: 'Lure (15)', id: 'lure', cost: 15 },
+                { name: 'Sandwich (8)', id: 'sandwich', cost: 8 },
+                { name: 'Pie (15)', id: 'pie', cost: 15 },
+                { name: 'Beer (10)', id: 'beer', cost: 10 },
+                { name: 'Coffee (12)', id: 'coffee', cost: 12 }
+            ];
+            for (var i=0; i<items.length; i++) {
+                var it = items[i];
+                var rectY = y;
+                var rowHeight = 28; // уменьшил высоту строки
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(margin+5, rectY, innerW-10, rowHeight);
+                ctx.strokeStyle = '#000';
+                ctx.strokeRect(margin+5, rectY, innerW-10, rowHeight);
+                ctx.fillStyle = '#000';
+                ctx.fillText(it.name + ' — ' + it.cost, margin+12, rectY+20);
+                var buyX = W - margin - 85;
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(buyX, rectY, 70, rowHeight);
+                ctx.strokeStyle = '#000';
+                ctx.strokeRect(buyX, rectY, 70, rowHeight);
+                ctx.fillStyle = '#000';
+                ctx.textAlign = 'center';
+                ctx.fillText('Buy', buyX + 35, rectY+20);
+                it.rect = { x: buyX, y: rectY, w: 70, h: rowHeight };
+                ctx.textAlign = 'left';
+                y += rowHeight + 2;
+            }
+
+            ctx.restore();
+
+            var closeRect = { x: W/2 - 50, y: H - margin - 38, w: 100, h: 34 };
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(closeRect.x, closeRect.y, closeRect.w, closeRect.h);
+            ctx.strokeStyle = '#000';
+            ctx.strokeRect(closeRect.x, closeRect.y, closeRect.w, closeRect.h);
+            ctx.fillStyle = '#000';
+            ctx.textAlign = 'center';
+            ctx.font = '16px monospace';
+            ctx.fillText('Close', W/2, closeRect.y+24);
+            window._shopClose = closeRect;
+            window._shopItems = items;
+        }
+
+        function drawSummary(W, H) {
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(40, 40, W-80, H-80);
+            ctx.strokeStyle = '#000';
+            ctx.strokeRect(40, 40, W-80, H-80);
+            ctx.fillStyle = '#000';
+            ctx.textAlign = 'center';
+            ctx.font = 'bold 28px monospace';
+            ctx.fillText('DAY SUMMARY', W/2, 90);
+            ctx.font = '20px monospace';
+            ctx.fillText('Fish caught: ' + dailyFishCaught, W/2, 140);
+            ctx.fillText('Earned: ' + dailyEarnings, W/2, 180);
+            var btn = { x: W/2-70, y: 230, w: 140, h: 44 };
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(btn.x, btn.y, btn.w, btn.h);
+            ctx.strokeStyle = '#000';
+            ctx.strokeRect(btn.x, btn.y, btn.w, btn.h);
+            ctx.fillStyle = '#000';
+            ctx.font = '18px monospace';
+            ctx.fillText('Continue', W/2, btn.y+30);
+            window._summaryBtn = btn;
+        }
+
+        function drawNight(W, H) {
+            ctx.fillStyle = '#111';
+            ctx.fillRect(0, 0, W, H);
+            ctx.fillStyle = '#fff';
+            ctx.font = '24px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText('Night...', W/2, H/2-20);
+            ctx.font = '18px monospace';
+            ctx.fillText('Day ends soon', W/2, H/2+20);
+        }
+
+        // ---- обновление ----
+        function update(dt) {
+            if (state === STATE.SHOP || state === STATE.SUMMARY || state === STATE.NIGHT) {
+                if (state === STATE.NIGHT) {
+                    nightTimer -= dt;
+                    if (nightTimer <= 0) endDay();
+                }
+                return;
+            }
+
+            if (time < DAY_START) time = DAY_START;
+            if (time >= DAY_END) { startNightTransition(); return; }
+            time += dt * TIME_SPEED;
+            if (time >= DAY_END) { time = DAY_END; startNightTransition(); return; }
+
+            weatherCounter += dt;
+            if (weatherCounter > 45) {
+                weatherCounter = 0;
+                weather = Math.random()<0.6 ? 'clear' : (Math.random()<0.5 ? 'rain' : 'waves');
+            }
+            boredom = Math.min(MAX_STAT, boredom + BOREDOM_RATE*dt);
+            hunger = Math.min(MAX_STAT, hunger + HUNGER_RATE*dt);
+            sleepiness = Math.min(MAX_STAT, sleepiness + SLEEPINESS_RATE*dt);
+
+            if (fishing.state === 'casting') {
+                fishing.castingTimer -= dt;
+                if (fishing.castingTimer <= 0) {
+                    fishing.bobX = fishing.castTargetX;
+                    fishing.bobY = fishing.castTargetY;
+                    fishing.state = 'waiting';
+                    fishing.biteTimer = 2.0 + Math.random() * 5.0;
+                    if (weather === 'rain') fishing.biteTimer *= 0.7;
+                    if (weather === 'waves') fishing.biteTimer *= 1.3;
+                } else {
+                    var t = 1 - (fishing.castingTimer / fishing.castDuration);
+                    fishing.bobX = fishing.castStartX + (fishing.castTargetX - fishing.castStartX) * t;
+                    fishing.bobY = fishing.castStartY + (fishing.castTargetY - fishing.castStartY) * t;
+                }
+            } else if (fishing.state === 'waiting') {
+                fishing.biteTimer -= dt;
+                if (fishing.biteTimer <= 0) {
+                    fishing.state = 'bite';
+                    fishing.biteTimer = 4.0;
+                    sfxBite();
+                }
+            } else if (fishing.state === 'bite') {
+                fishing.biteTimer -= dt;
+                if (fishing.biteTimer <= 0) {
+                    fishing.state = 'idle';
+                    sfxLost();
+                }
+            } else if (fishing.state === 'reeling') {
+                fishing.progress -= fishing.strength * 5 * dt;
+                if (fishing.progress <= 0) {
+                    fishing.state = 'idle';
+                    sfxLost();
+                }
+            }
+        }
+
+        // ---- ввод ----
+        function getPos(e) {
+            var rect = canvas.getBoundingClientRect();
+            var sx = canvas.width / rect.width;
+            var sy = canvas.height / rect.height;
+            var clientX, clientY;
+            if (e.touches) {
+                clientX = e.touches[0].clientX;
+                clientY = e.touches[0].clientY;
+                e.preventDefault();
+            } else {
+                clientX = e.clientX;
+                clientY = e.clientY;
+            }
+            return {
+                x: (clientX - rect.left) * sx,
+                y: (clientY - rect.top) * sy
+            };
+        }
+
+        function handleTap(e) {
+            initAudio();
+            var pos = getPos(e);
+            var mx = pos.x, my = pos.y;
+            var W = canvas.width, H = canvas.height;
+
+            if (state === STATE.SHOP) {
+                var items = window._shopItems || [];
+                for (var i=0; i<items.length; i++) {
+                    var it = items[i];
+                    if (it.rect && mx >= it.rect.x && mx <= it.rect.x + it.rect.w &&
+                        my >= it.rect.y && my <= it.rect.y + it.rect.h) {
+                        if (money >= it.cost) {
+                            money -= it.cost;
+                            if (['worm','corn','live','lure'].indexOf(it.id) !== -1) inventory.baits[it.id]++;
+                            else if (['sandwich','pie'].indexOf(it.id) !== -1) inventory.food[it.id]++;
+                            else if (it.id === 'beer') inventory.beer++;
+                            else if (it.id === 'coffee') inventory.coffee++;
+                        }
+                        return;
+                    }
+                }
+                var close = window._shopClose;
+                if (close && mx >= close.x && mx <= close.x + close.w &&
+                    my >= close.y && my <= close.y + close.h) {
+                    state = STATE.FISH;
+                }
+                return;
+            }
+
+            if (state === STATE.SUMMARY) {
+                var btn = window._summaryBtn;
+                if (btn && mx >= btn.x && mx <= btn.x + btn.w &&
+                    my >= btn.y && my <= btn.y + btn.h) {
+                    startNewDay();
+                }
+                return;
+            }
+
+            if (state === STATE.FISH) {
+                var panelY = H - 100;
+                if (my >= panelY) {
+                    var reel = window._reelBtn;
+                    if (reel && mx >= reel.x && mx <= reel.x + reel.w &&
+                        my >= reel.y && my <= reel.y + reel.h) {
+                        reelIn(18);
+                        return;
+                    }
+                    var bait = window._baitRect;
+                    if (bait && mx >= bait.x && mx <= bait.x + bait.w &&
+                        my >= bait.y && my <= bait.y + bait.h) {
+                        switchBait();
+                        return;
+                    }
+                    var actions = window._actionButtons || [];
+                    for (var k=0; k<actions.length; k++) {
+                        var a = actions[k];
+                        if (a.rect && mx >= a.rect.x && mx <= a.rect.x + a.rect.w &&
+                            my >= a.rect.y && my <= a.rect.y + a.rect.h) {
+                            if (a.label === 'Shop') { state = STATE.SHOP; return; }
+                            if (a.label === 'Food') {
+                                if (inventory.food.sandwich > 0) { inventory.food.sandwich--; hunger = Math.max(0, hunger-30); }
+                                else if (inventory.food.pie > 0) { inventory.food.pie--; hunger = Math.max(0, hunger-60); }
+                                return;
+                            }
+                            if (a.label === 'Beer') {
+                                if (inventory.beer > 0) { inventory.beer--; boredom = Math.max(0, boredom-25); sleepiness = Math.min(MAX_STAT, sleepiness+15); }
+                                return;
+                            }
+                            if (a.label === 'Coffee') {
+                                if (inventory.coffee > 0) { inventory.coffee--; sleepiness = Math.max(0, sleepiness-35); }
+                                return;
+                            }
+                        }
+                    }
+                    return;
+                }
+
+                if (my > 160 && my < panelY && mx > 50 && mx < W-50) {
+                    castBobber(mx, my);
+                }
+            }
+        }
+
+        // ---- события ----
+        var lastTouchY = 0;
+        var isTouchDown = false;
+
+        canvas.addEventListener('touchstart', function(e) {
+            if (e.touches.length === 1) {
+                lastTouchY = e.touches[0].clientY;
+                isTouchDown = true;
+            }
+            handleTap(e);
+        }, { passive: false });
+
+        canvas.addEventListener('touchmove', function(e) {
+            if (state === STATE.FISH && isTouchDown && e.touches.length === 1) {
+                var touch2 = e.touches[0];
+                var dy2 = touch2.clientY - lastTouchY;
+                if (Math.abs(dy2) > 15) {
+                    if (fishing.state === 'bite' || fishing.state === 'reeling') {
+                        reelIn(dy2 > 0 ? -10 : 18);
+                    }
+                    lastTouchY = touch2.clientY;
+                    e.preventDefault();
+                }
+            }
+        }, { passive: false });
+
+        canvas.addEventListener('touchend', function(e) {
+            isTouchDown = false;
+        });
+
+        canvas.addEventListener('click', handleTap);
+
+        canvas.addEventListener('wheel', function(e) {
+            if (state === STATE.FISH && (fishing.state === 'bite' || fishing.state === 'reeling')) {
+                e.preventDefault();
+                initAudio();
+                reelIn(-e.deltaY * 0.6);
+            }
+        }, { passive: false });
+
+        // ---- старт ----
+        startNewDay();
+        var lastTime = performance.now();
+        function loop(now) {
+            requestAnimationFrame(loop);
+            var dt = Math.min((now - lastTime) / 1000, 0.2);
+            lastTime = now;
+            update(dt);
+            draw();
+        }
+        requestAnimationFrame(loop);
+
+    })();
+</script>
+</body>
+</html>
