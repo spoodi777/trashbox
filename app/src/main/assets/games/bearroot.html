@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Root Bear</title>
+    <style>
+        * { margin:0; padding:0; box-sizing:border-box; user-select:none; -webkit-tap-highlight-color:transparent; }
+        body { background:#1a1a1a; display:flex; justify-content:center; align-items:center; height:100vh; width:100vw; overflow:hidden; font-family:'Courier New',monospace; touch-action:none; }
+        canvas { display:block; width:100vw; height:100vh; max-width:900px; max-height:700px; border:8px solid #222; border-radius:16px; box-shadow:0 0 30px rgba(0,0,0,0.8); background:white; touch-action:none; }
+    </style>
+</head>
+<body>
+<canvas id="gameCanvas"></canvas>
+<script>
+    (function() {
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const W = 400, H = 320;
+        canvas.width = W; canvas.height = H;
+
+        const WHITE = '#ffffff', BLACK = '#000000';
+
+        function drawHatchedRect(x,y,w,h,sp=5) {
+            ctx.save(); ctx.beginPath(); ctx.rect(x,y,w,h); ctx.clip();
+            ctx.strokeStyle = BLACK; ctx.lineWidth = 0.8;
+            for(let i=-h;i<w+h;i+=sp) { ctx.beginPath(); ctx.moveTo(x+i,y); ctx.lineTo(x+i-h,y+h); ctx.stroke(); }
+            ctx.restore();
+        }
+        function drawPixelText(text,x,y,size=8,align='left') {
+            ctx.fillStyle = BLACK; ctx.font = `${size}px 'Courier New', monospace`; ctx.textAlign = align; ctx.fillText(text,x,y);
+        }
+
+        const STATE = { MENU:'menu', PLAYING:'playing', GAMEOVER:'gameover' };
+        let gameState = STATE.MENU;
+        let score = 0, lives = 3, drinksServed = 0, perfectZoneWidth = 12;
+        let currentMaxPatience = 12.0;
+
+        let pouring = false;           // льём ли сейчас?
+        let flowStrength = 0.6;        // сила потока (константа)
+
+        let mugLiquid = 0, mugFoam = 0;
+        const MUG_CAPACITY = 58;
+
+        let targetMin = 35, targetMax = 45, targetPerfect = 40;
+        let customerPatience = 0;
+
+        let reactionText = '', reactionTimer = 0;
+        let bearMood = 'neutral', shakeAmount = 0;
+        let particles = [];
+
+        let audioCtx = null;
+        function initAudio() { if(!audioCtx) audioCtx = new (window.AudioContext||window.webkitAudioContext)(); }
+        function beep(f,d,t='square',v=0.06) { if(!audioCtx) return; try { const o=audioCtx.createOscillator(),g=audioCtx.createGain(); o.type=t; o.frequency.value=f; g.gain.setValueAtTime(v,audioCtx.currentTime); g.gain.exponentialRampToValueAtTime(0.001,audioCtx.currentTime+d); o.connect(g); g.connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime+d); } catch(e) {} }
+        function sfxTap() { beep(400,0.05,'square',0.04); }
+        function sfxPerfect() { beep(800,0.1,'square',0.07); setTimeout(()=>beep(1000,0.1,'square',0.06),80); }
+        function sfxGood() { beep(600,0.1,'square',0.06); }
+        function sfxBad() { beep(150,0.25,'sawtooth',0.07); }
+        function sfxOverflow() { beep(90,0.4,'square',0.08); }
+
+        function generateOrder() {
+            const zone = Math.max(4, perfectZoneWidth - drinksServed*0.5);
+            const center = 25 + Math.random()*(MUG_CAPACITY-25);
+            targetMin = center - zone/2;
+            targetMax = center + zone/2;
+            targetPerfect = center;
+            currentMaxPatience = Math.max(3.0, 12.0 - drinksServed * 0.3);
+            customerPatience = currentMaxPatience;
+        }
+
+        function resetMug() {
+            mugLiquid = 0; mugFoam = 0;
+            reactionText = ''; reactionTimer = 0;
+            bearMood = 'neutral'; shakeAmount = 0;
+            particles = [];
+        }
+
+        function loseLife(reason) {
+            lives--;
+            reactionText = reason;
+            bearMood = 'angry';
+            if(reason==='SPILL!') { sfxOverflow(); shakeAmount=12; spawnParticles(18,false); }
+            else if(reason==='UNDERFILL' || reason==='LATE') { sfxBad(); shakeAmount=8; spawnParticles(6,false); }
+            reactionTimer = 1.8;
+            customerPatience = 9999;
+            if(lives<=0) {
+                setTimeout(()=>{ gameState=STATE.GAMEOVER; }, 1800);
+            } else {
+                setTimeout(()=>{
+                    if(gameState===STATE.PLAYING){
+                        resetMug();
+                        generateOrder();
+                    }
+                }, 1900);
+            }
+        }
+
+        function handleOverflow() {
+            if(reactionTimer > 0) return;
+            score = Math.max(0, score-30);
+            loseLife('SPILL!');
+        }
+
+        function serveDrink(isTimeout = false) {
+            if(reactionTimer>0) return;
+            const totalFill = mugLiquid + mugFoam;
+            if(mugLiquid >= MUG_CAPACITY || totalFill >= MUG_CAPACITY) return;
+            if(mugLiquid < 4) {
+                if(isTimeout) { loseLife('UNDERFILL'); return; }
+                else {
+                    reactionText='...?'; bearMood='angry'; sfxBad(); reactionTimer=1.2;
+                    drinksServed++;
+                    customerPatience = 9999;
+                    setTimeout(()=>{ if(gameState===STATE.PLAYING){ resetMug(); generateOrder(); } },1300);
+                    return;
+                }
+            }
+
+            let result = '', points = 0;
+            const inPerfect = mugLiquid>=targetMin && mugLiquid<=targetMax;
+            const inGood = mugLiquid>=targetMin-6 && mugLiquid<=targetMax+6;
+            const inOkay = mugLiquid>=targetMin-12;
+
+            if(inPerfect) {
+                result='PERFECT!'; points=100+drinksServed*10; bearMood='happy'; sfxPerfect(); spawnParticles(12,true);
+            } else if(inGood) {
+                result='Nice'; points=40; bearMood='happy'; sfxGood(); spawnParticles(6,true);
+            } else if(inOkay) {
+                result='OK'; points=10; bearMood='neutral'; sfxGood();
+            } else {
+                if(isTimeout) {
+                    loseLife('UNDERFILL');
+                    return;
+                } else {
+                    result='MORE!'; points=5; bearMood='angry'; sfxBad(); spawnParticles(4,false);
+                }
+            }
+
+            score += points;
+            reactionText = result;
+            reactionTimer = 1.8;
+            drinksServed++;
+            customerPatience = 9999;
+            setTimeout(()=>{
+                if(gameState===STATE.PLAYING){
+                    resetMug();
+                    generateOrder();
+                }
+            },1900);
+        }
+
+        function spawnParticles(count,happy) {
+            const mugX=W*0.58, mugY=H*0.72;
+            for(let i=0;i<count;i++) particles.push({
+                x:mugX+(Math.random()-0.5)*30, y:mugY-20,
+                vx:(Math.random()-0.5)*60, vy:-Math.random()*80-20,
+                life:0.6+Math.random()*0.7, maxLife:0.6+Math.random()*0.7,
+                type:happy?'star':'drop'
+            });
+        }
+
+        function resetGame() {
+            score=0; lives=3; drinksServed=0; perfectZoneWidth=12;
+            resetMug(); generateOrder(); particles=[];
+        }
+
+        // ─── Drawing ─────────────────────
+        function drawBackground() {
+            ctx.fillStyle=WHITE; ctx.fillRect(0,0,W,H);
+            ctx.strokeStyle=BLACK; ctx.lineWidth=4; ctx.strokeRect(2,2,W-4,H-4);
+            drawHatchedRect(10,30,W-20,12,4);
+            ctx.strokeStyle=BLACK; ctx.lineWidth=2; ctx.strokeRect(10,30,W-20,12);
+            ctx.fillStyle=WHITE; ctx.fillRect(0,H-50,W,50);
+            ctx.fillStyle=BLACK; ctx.fillRect(0,H-50,W,3);
+            drawHatchedRect(0,H-47,W,44,5);
+        }
+        function drawBear(cx,cy,mood='neutral') {
+            ctx.save(); ctx.translate(cx,cy);
+            ctx.fillStyle=BLACK; ctx.beginPath(); ctx.arc(-18,-28,10,0,Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.arc(18,-28,10,0,Math.PI*2); ctx.fill();
+            ctx.fillStyle=WHITE; ctx.beginPath(); ctx.arc(-18,-28,5,0,Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.arc(18,-28,5,0,Math.PI*2); ctx.fill();
+            ctx.fillStyle=BLACK; ctx.beginPath(); ctx.arc(0,-8,26,0,Math.PI*2); ctx.fill();
+            ctx.fillStyle=WHITE; ctx.beginPath(); ctx.ellipse(0,2,15,11,0,0,Math.PI*2); ctx.fill();
+            ctx.fillStyle=BLACK; ctx.beginPath(); ctx.arc(-9,-12,3.5,0,Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.arc(9,-12,3.5,0,Math.PI*2); ctx.fill();
+            ctx.fillStyle=WHITE; ctx.beginPath(); ctx.arc(-10,-13,1,0,Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.arc(8,-13,1,0,Math.PI*2); ctx.fill();
+            ctx.fillStyle=BLACK; ctx.beginPath(); ctx.ellipse(0,-1,4,3,0,0,Math.PI*2); ctx.fill();
+            ctx.strokeStyle=BLACK; ctx.lineWidth=1.5; ctx.beginPath();
+            if(mood==='happy') ctx.arc(0,3,7,0.3,Math.PI-0.3);
+            else if(mood==='angry') ctx.arc(0,3,7,Math.PI+0.3,-0.3);
+            else { ctx.moveTo(-5,3); ctx.lineTo(5,3); } ctx.stroke();
+            ctx.fillStyle=BLACK; ctx.fillRect(-20,20,40,28);
+            ctx.fillStyle=WHITE; ctx.fillRect(-12,20,24,28);
+            ctx.restore();
+        }
+        function drawTap(x,y) {
+            // Краник (без анимации, просто статический)
+            ctx.save();
+            ctx.fillStyle=BLACK; ctx.fillRect(x-8,y-25,16,60); ctx.strokeStyle=BLACK; ctx.lineWidth=2; ctx.strokeRect(x-8,y-25,16,60);
+            ctx.fillStyle=BLACK; ctx.beginPath(); ctx.moveTo(x-10,y+35); ctx.lineTo(x+10,y+35); ctx.lineTo(x+6,y+46); ctx.lineTo(x-6,y+46); ctx.closePath(); ctx.fill();
+            ctx.strokeStyle=BLACK; ctx.lineWidth=5; ctx.lineCap='round'; ctx.beginPath(); ctx.moveTo(x,y-30); ctx.lineTo(x,y-10); ctx.stroke(); ctx.lineCap='butt';
+            ctx.fillStyle=BLACK; ctx.beginPath(); ctx.arc(x,y-30,6,0,2*Math.PI); ctx.fill();
+            ctx.fillStyle=WHITE; ctx.beginPath(); ctx.arc(x,y-30,3,0,2*Math.PI); ctx.fill();
+            ctx.restore();
+        }
+        function drawStream(x,y,strength) {
+            if(!pouring || strength<0.01) return;
+            const len = 15+strength*30;
+            ctx.strokeStyle=BLACK; ctx.lineWidth=2+strength*5; ctx.beginPath(); ctx.moveTo(x,y+46); ctx.lineTo(x+(Math.random()-0.5)*4,y+46+len); ctx.stroke();
+            for(let i=0;i<Math.floor(strength*12);i++) { const dy=y+46+Math.random()*len, dx=x+(Math.random()-0.5)*9; ctx.fillStyle=BLACK; ctx.beginPath(); ctx.arc(dx,dy,1+Math.random()*2,0,2*Math.PI); ctx.fill(); }
+        }
+        function drawMug(x,y) {
+            const mW=44, cap=MUG_CAPACITY; ctx.save(); ctx.translate(x,y);
+            ctx.fillStyle=BLACK; ctx.fillRect(-mW/2-2,-cap/2+2,mW+4,cap+4);
+            ctx.fillStyle=WHITE; ctx.fillRect(-mW/2,-cap/2,mW,cap); ctx.strokeStyle=BLACK; ctx.lineWidth=2; ctx.strokeRect(-mW/2,-cap/2,mW,cap);
+            const liqH=Math.min(mugLiquid,cap);
+            if(liqH>0.5) { ctx.fillStyle=BLACK; ctx.fillRect(-mW/2+2,cap/2-liqH,mW-4,liqH); ctx.fillStyle=WHITE; for(let b=0;b<Math.floor(liqH/6);b++) { const bx=-mW/4+(b*13)%(mW-10), by=cap/2-5-(b*11)%liqH; ctx.beginPath(); ctx.arc(bx,by,1.2,0,2*Math.PI); ctx.fill(); } }
+            const foamH=Math.min(mugFoam,cap-liqH);
+            if(foamH>0.5) { const fTop=cap/2-liqH-foamH; ctx.save(); ctx.beginPath(); ctx.rect(-mW/2+2,fTop,mW-4,foamH); ctx.clip(); ctx.strokeStyle=BLACK; ctx.lineWidth=0.6; for(let i=-foamH;i<mW+foamH;i+=3){ ctx.beginPath(); ctx.moveTo(-mW/2+i,fTop); ctx.lineTo(-mW/2+i-foamH,fTop+foamH); ctx.stroke(); } ctx.restore(); }
+            ctx.strokeStyle=BLACK; ctx.lineWidth=3; ctx.beginPath(); ctx.arc(mW/2+6,-2,10,-Math.PI/2,Math.PI/2); ctx.stroke();
+            const tY = cap/2-targetPerfect; ctx.strokeStyle=BLACK; ctx.lineWidth=1.5; ctx.setLineDash([3,3]); ctx.beginPath(); ctx.moveTo(-mW/2+4,tY); ctx.lineTo(-mW/2+16,tY); ctx.stroke(); ctx.setLineDash([]);
+            ctx.fillStyle=BLACK; ctx.beginPath(); ctx.moveTo(-mW/2+16,tY); ctx.lineTo(-mW/2+11,tY-3); ctx.lineTo(-mW/2+11,tY+3); ctx.fill();
+            ctx.restore();
+        }
+        function drawHUD() {
+            drawPixelText(`SCORE ${score}`,20,20,10);
+            for(let i=0;i<3;i++) { const hx=W-70+i*22, hy=16; ctx.fillStyle=i<lives?BLACK:WHITE; ctx.strokeStyle=BLACK; ctx.lineWidth=1.5; ctx.beginPath(); ctx.moveTo(hx,hy+4); ctx.bezierCurveTo(hx-6,hy-4,hx-12,hy+5,hx,hy+12); ctx.bezierCurveTo(hx+12,hy+5,hx+6,hy-4,hx,hy+4); ctx.fill(); ctx.stroke(); }
+            if(reactionTimer>0) { ctx.globalAlpha=Math.min(1,reactionTimer/0.5); drawPixelText(reactionText,W/2,H/2-30,18,'center'); ctx.globalAlpha=1; }
+            const pct = customerPatience / currentMaxPatience;
+            const bx=20, by=50, bw=100, bh=6;
+            ctx.fillStyle=WHITE; ctx.fillRect(bx,by,bw,bh); ctx.strokeStyle=BLACK; ctx.lineWidth=1; ctx.strokeRect(bx,by,bw,bh);
+            if(pct>0) { ctx.fillStyle=BLACK; ctx.fillRect(bx,by,bw*pct,bh); }
+        }
+        function drawMenu() { drawBackground(); drawBear(W*0.3,H*0.4,'neutral'); drawPixelText('ROOT BEAR',W/2,H*0.25,22,'center'); drawPixelText('(Playdate Style)',W/2,H*0.32,10,'center'); drawPixelText('Hold screen to pour',W/2,H*0.75,10,'center'); drawPixelText('Release to stop',W/2,H*0.83,10,'center'); drawPixelText('Tap SERVE or screen to serve',W/2,H*0.90,8,'center'); }
+        function drawGameOver() { drawBackground(); drawPixelText('GAME OVER',W/2,H*0.3,20,'center'); drawPixelText(`Final Score: ${score}`,W/2,H*0.45,12,'center'); drawPixelText(`Drinks served: ${drinksServed}`,W/2,H*0.52,10,'center'); drawPixelText('Tap to return to menu',W/2,H*0.75,10,'center'); }
+        function drawGame() {
+            drawBackground();
+            const bearX=W*0.22, bearY=H*0.45;
+            if(shakeAmount>0){ ctx.save(); ctx.translate(Math.sin(Date.now()*0.1)*shakeAmount,0); drawBear(bearX,bearY,bearMood); ctx.restore(); shakeAmount*=0.95; }
+            else drawBear(bearX,bearY,bearMood);
+            const tapX=W*0.47, tapY=H*0.2; drawTap(tapX,tapY); drawStream(tapX,tapY,flowStrength);
+            drawMug(W*0.58,H*0.72);
+            for(const p of particles) { ctx.globalAlpha=p.life/p.maxLife; ctx.fillStyle=BLACK; if(p.type==='star') drawPixelText('★',p.x,p.y,8,'center'); else { ctx.beginPath(); ctx.arc(p.x,p.y,2,0,2*Math.PI); ctx.fill(); } }
+            ctx.globalAlpha=1;
+            // Кнопка SERVE
+            const btnX = W/2-30, btnY = H-22, btnW=60, btnH=18;
+            ctx.fillStyle=WHITE; ctx.fillRect(btnX,btnY,btnW,btnH); ctx.strokeStyle=BLACK; ctx.lineWidth=2; ctx.strokeRect(btnX,btnY,btnW,btnH);
+            ctx.fillStyle=BLACK; ctx.font='9px monospace'; ctx.textAlign='center'; ctx.fillText('SERVE', W/2, btnY+13);
+            window._serveBtn = { x:btnX, y:btnY, w:btnW, h:btnH };
+            drawPixelText('hold to pour | tap SERVE to serve',W/2,H-10,7,'center');
+            drawHUD();
+        }
+
+        function update(dt) {
+            if(gameState!==STATE.PLAYING) return;
+
+            if(reactionTimer<=0) {
+                if(pouring && mugLiquid+mugFoam<MUG_CAPACITY) {
+                    mugLiquid += flowStrength*48*dt;
+                    mugFoam += flowStrength*22*dt;
+                    if(mugLiquid>MUG_CAPACITY) mugLiquid=MUG_CAPACITY;
+                }
+                if(mugLiquid >= MUG_CAPACITY || mugLiquid+mugFoam >= MUG_CAPACITY) {
+                    handleOverflow();
+                    return;
+                }
+                if(!pouring && mugFoam>0) { mugFoam-=4*dt; if(mugFoam<0) mugFoam=0; }
+
+                customerPatience -= dt;
+                if(customerPatience <= 0) {
+                    serveDrink(true);
+                }
+            } else {
+                reactionTimer -= dt;
+                if(reactionTimer<=0) reactionTimer=0;
+            }
+
+            for(const p of particles) { p.life-=dt; p.x+=p.vx*dt; p.y+=p.vy*dt; p.vy+=120*dt; }
+            particles = particles.filter(p=>p.life>0);
+        }
+
+        // ─── Touch / Mouse events (новое управление) ─────────────────────
+        // Для touch: при касании начинаем лить, при отпускании останавливаем
+        let touchActive = false;
+        let tapStartTime = 0;
+
+        function handleTouchStart(e) {
+            e.preventDefault();
+            initAudio();
+            const touch = e.touches[0];
+            // Получаем координаты на canvas
+            const rect = canvas.getBoundingClientRect();
+            const sx = canvas.width / rect.width;
+            const sy = canvas.height / rect.height;
+            const mx = (touch.clientX - rect.left)*sx;
+            const my = (touch.clientY - rect.top)*sy;
+
+            // Проверяем, не нажата ли кнопка SERVE
+            if(window._serveBtn && mx>=window._serveBtn.x && mx<=window._serveBtn.x+window._serveBtn.w &&
+               my>=window._serveBtn.y && my<=window._serveBtn.y+window._serveBtn.h) {
+                // Это тап по кнопке SERVE
+                if(gameState===STATE.PLAYING && reactionTimer<=0) serveDrink(false);
+                return;
+            }
+
+            if(gameState===STATE.MENU) { gameState=STATE.PLAYING; resetGame(); return; }
+            if(gameState===STATE.GAMEOVER) { gameState=STATE.MENU; return; }
+
+            if(gameState===STATE.PLAYING) {
+                // Начинаем лить
+                pouring = true;
+                tapStartTime = Date.now();
+                sfxTap();
+            }
+        }
+
+        function handleTouchEnd(e) {
+            e.preventDefault();
+            if(gameState===STATE.PLAYING) {
+                // Останавливаем литьё
+                pouring = false;
+                // Если касание было очень коротким (< 200ms) — считаем это тапом для подачи
+                if(Date.now() - tapStartTime < 200 && reactionTimer<=0) {
+                    serveDrink(false);
+                }
+            }
+            touchActive = false;
+        }
+
+        function handleTouchCancel(e) {
+            e.preventDefault();
+            pouring = false;
+            touchActive = false;
+        }
+
+        // Mouse events для десктопа (аналогично)
+        let mouseDownTime = 0;
+        canvas.addEventListener('mousedown', (e) => {
+            initAudio();
+            const rect = canvas.getBoundingClientRect();
+            const sx = canvas.width / rect.width;
+            const sy = canvas.height / rect.height;
+            const mx = (e.clientX - rect.left)*sx;
+            const my = (e.clientY - rect.top)*sy;
+
+            // Кнопка SERVE
+            if(window._serveBtn && mx>=window._serveBtn.x && mx<=window._serveBtn.x+window._serveBtn.w &&
+               my>=window._serveBtn.y && my<=window._serveBtn.y+window._serveBtn.h) {
+                if(gameState===STATE.PLAYING && reactionTimer<=0) serveDrink(false);
+                return;
+            }
+
+            if(gameState===STATE.MENU) { gameState=STATE.PLAYING; resetGame(); return; }
+            if(gameState===STATE.GAMEOVER) { gameState=STATE.MENU; return; }
+
+            if(gameState===STATE.PLAYING) {
+                pouring = true;
+                mouseDownTime = Date.now();
+                sfxTap();
+            }
+        });
+        canvas.addEventListener('mouseup', (e) => {
+            if(gameState===STATE.PLAYING) {
+                pouring = false;
+                if(Date.now() - mouseDownTime < 200 && reactionTimer<=0) {
+                    serveDrink(false);
+                }
+            }
+        });
+        canvas.addEventListener('mouseleave', () => {
+            pouring = false;
+        });
+
+        // Колёсико мыши оставляем для регулировки силы потока (опционально)
+        canvas.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            initAudio();
+            if(gameState===STATE.MENU) { gameState=STATE.PLAYING; resetGame(); }
+            else if(gameState===STATE.GAMEOVER) { gameState=STATE.MENU; return; }
+            // Меняем силу потока (необязательно)
+        }, {passive:false});
+
+        // Установка touch-обработчиков
+        canvas.addEventListener('touchstart', handleTouchStart, {passive:false});
+        canvas.addEventListener('touchend', handleTouchEnd, {passive:false});
+        canvas.addEventListener('touchcancel', handleTouchCancel, {passive:false});
+
+        // ---- запуск ----
+        resetGame();
+        let lastTime = performance.now();
+        function gameLoop(now) {
+            const dt = Math.min((now-lastTime)/1000,0.2);
+            lastTime = now;
+            update(dt);
+            ctx.clearRect(0,0,W,H);
+            if(gameState===STATE.MENU) drawMenu();
+            else if(gameState===STATE.PLAYING) drawGame();
+            else if(gameState===STATE.GAMEOVER) drawGameOver();
+            requestAnimationFrame(gameLoop);
+        }
+        requestAnimationFrame(gameLoop);
+        console.log('🍺 Root Bear (touch-hold to pour)');
+    })();
+</script>
+</body>
+</html>

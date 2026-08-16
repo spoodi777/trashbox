@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Voidblazers</title>
+    <style>
+        * { margin:0; padding:0; box-sizing:border-box; user-select:none; -webkit-tap-highlight-color:transparent; }
+        body { background:#0a0a0a; display:flex; justify-content:center; align-items:center; height:100vh; width:100vw; overflow:hidden; touch-action:none; }
+        canvas { display:block; width:100vw; height:100vh; max-width:500px; max-height:700px; border:2px solid #333; background:white; touch-action:none; }
+    </style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+    (function() {
+        const canvas = document.getElementById('c');
+        const ctx = canvas.getContext('2d');
+
+        function resize() {
+            const maxW = window.innerWidth * 0.95;
+            const maxH = window.innerHeight * 0.95;
+            const ratio = 400 / 600;
+            let W, H;
+            if (maxW / maxH > ratio) {
+                H = maxH;
+                W = H * ratio;
+            } else {
+                W = maxW;
+                H = W / ratio;
+            }
+            canvas.width = W;
+            canvas.height = H;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // ─── ЗВУК (1-BIT) ────────────────────────────────────
+        let audioCtx = null;
+        function initAudio() {
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        function playSound(freq, duration, type = 'square', volume = 0.06, glide = 0) {
+            if (!audioCtx) return;
+            const now = audioCtx.currentTime;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, now);
+            if (glide) osc.frequency.linearRampToValueAtTime(freq + glide, now + duration);
+            gain.gain.setValueAtTime(volume, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start(now);
+            osc.stop(now + duration);
+        }
+        function sfxPlayerShoot() { playSound(600, 0.08, 'square', 0.05); }
+        function sfxEnemyHit() { playSound(200, 0.1, 'square', 0.06); }
+        function sfxEnemyDestroy() { playSound(100, 0.15, 'sawtooth', 0.08); playSound(80, 0.2, 'triangle', 0.06); }
+        function sfxPlayerHit() { playSound(120, 0.2, 'sawtooth', 0.09); playSound(90, 0.25, 'square', 0.07); }
+        function sfxStarCollect() { playSound(900, 0.1, 'square', 0.07); setTimeout(() => playSound(1100, 0.12, 'square', 0.06), 80); }
+        function sfxNewWave() { playSound(400, 0.15, 'triangle', 0.07); setTimeout(() => playSound(600, 0.15, 'triangle', 0.07), 150); }
+        function sfxGameOver() { playSound(70, 0.4, 'sawtooth', 0.1); }
+
+        // ─── ИГРОВЫЕ ПЕРЕМЕННЫЕ ──────────────────────────────
+        let player = {
+            x: canvas.width/2, y: canvas.height - 60,
+            width: 20, height: 24, speed: 200,
+            shield: 5, maxShield: 5,
+            fireRate: 0.3, fireTimer: 0,
+            bulletSpeed: 400, bulletDamage: 1,
+            score: 0, starsCollected: 0
+        };
+        let enemies = [], bullets = [], enemyBullets = [], stars = [], particles = [];
+        let gameOver = false, gamePaused = false;
+        let waveNumber = 1, enemiesRemaining = 0;
+        let starSpawnTimer = 0;
+        let currentFaction = { name: 'Swarm', enemyTypes: ['drone', 'fighter'] };
+
+        const factions = [
+            { name: 'Swarm', enemyTypes: ['drone', 'fighter'] },
+            { name: 'Scavengers', enemyTypes: ['scavenger', 'heavy'] },
+            { name: 'Royal Order', enemyTypes: ['royal', 'elite'] }
+        ];
+
+        const enemyDefs = {
+            drone: { w:16, h:16, hp:1, speed:80, score:10, pat:'zigzag' },
+            fighter: { w:20, h:20, hp:2, speed:100, score:25, pat:'straight' },
+            scavenger: { w:18, h:18, hp:1, speed:60, score:15, pat:'sine' },
+            heavy: { w:24, h:24, hp:3, speed:50, score:50, pat:'straight' },
+            royal: { w:20, h:20, hp:2, speed:90, score:30, pat:'zigzag' },
+            elite: { w:26, h:26, hp:4, speed:70, score:75, pat:'sine' }
+        };
+
+        // ─── УПРАВЛЕНИЕ ──────────────────────────────────────
+        let touchX = player.x, touchY = player.y;
+        let isTouching = false;
+
+        function handleTouchStart(e) {
+            e.preventDefault();
+            initAudio();
+            const rect = canvas.getBoundingClientRect();
+            const sx = canvas.width / rect.width, sy = canvas.height / rect.height;
+            const touch = e.touches[0];
+            touchX = (touch.clientX - rect.left) * sx;
+            touchY = (touch.clientY - rect.top) * sy;
+            isTouching = true;
+
+            // Проверка нажатия на кнопку RESTART (если game over)
+            if (gameOver) {
+                const btn = window._restartBtn;
+                if (btn && touchX >= btn.x && touchX <= btn.x + btn.w &&
+                    touchY >= btn.y && touchY <= btn.y + btn.h) {
+                    restartGame();
+                    return;
+                }
+            }
+        }
+
+        function handleTouchMove(e) {
+            e.preventDefault();
+            if (!isTouching || gameOver) return;
+            const rect = canvas.getBoundingClientRect();
+            const sx = canvas.width / rect.width, sy = canvas.height / rect.height;
+            const touch = e.touches[0];
+            touchX = (touch.clientX - rect.left) * sx;
+            touchY = (touch.clientY - rect.top) * sy;
+        }
+
+        function handleTouchEnd(e) {
+            e.preventDefault();
+            isTouching = false;
+        }
+
+        canvas.addEventListener('touchstart', handleTouchStart, {passive:false});
+        canvas.addEventListener('touchmove', handleTouchMove, {passive:false});
+        canvas.addEventListener('touchend', handleTouchEnd, {passive:false});
+        canvas.addEventListener('touchcancel', handleTouchEnd, {passive:false});
+
+        // Mouse support (desktop fallback)
+        canvas.addEventListener('mousedown', (e) => {
+            initAudio();
+            if (gameOver) {
+                const rect = canvas.getBoundingClientRect();
+                const sx = canvas.width / rect.width, sy = canvas.height / rect.height;
+                const mx = (e.clientX - rect.left) * sx, my = (e.clientY - rect.top) * sy;
+                const btn = window._restartBtn;
+                if (btn && mx >= btn.x && mx <= btn.x + btn.w &&
+                    my >= btn.y && my <= btn.y + btn.h) {
+                    restartGame();
+                    return;
+                }
+            }
+            isTouching = true;
+            const rect = canvas.getBoundingClientRect();
+            const sx = canvas.width / rect.width, sy = canvas.height / rect.height;
+            touchX = (e.clientX - rect.left) * sx;
+            touchY = (e.clientY - rect.top) * sy;
+        });
+        canvas.addEventListener('mousemove', (e) => {
+            if (!isTouching || gameOver) return;
+            const rect = canvas.getBoundingClientRect();
+            const sx = canvas.width / rect.width, sy = canvas.height / rect.height;
+            touchX = (e.clientX - rect.left) * sx;
+            touchY = (e.clientY - rect.top) * sy;
+        });
+        canvas.addEventListener('mouseup', () => { isTouching = false; });
+        canvas.addEventListener('mouseleave', () => { isTouching = false; });
+
+        // Keyboard (desktop only)
+        const keys = {};
+        window.addEventListener('keydown', e => {
+            keys[e.key] = true;
+            if (e.key === ' ' && gameOver) { e.preventDefault(); restartGame(); }
+            if (e.key === 'r' && gameOver) restartGame();
+        });
+        window.addEventListener('keyup', e => keys[e.key] = false);
+
+        // ─── ИГРОВАЯ ЛОГИКА ──────────────────────────────────
+        function spawnEnemy(type) {
+            const def = enemyDefs[type];
+            enemies.push({
+                x: Math.random() * (canvas.width - 40) + 20,
+                y: -30 - Math.random() * 100,
+                w: def.w, h: def.h, hp: def.hp, maxHp: def.hp,
+                speed: def.speed + Math.random() * 20,
+                score: def.score, pattern: def.pat, type,
+                shootTimer: 2 + Math.random() * 3,
+                shootInterval: 2 + Math.random() * 2,
+                offset: Math.random() * Math.PI * 2
+            });
+        }
+
+        function spawnWave() {
+            currentFaction = factions[(waveNumber - 1) % factions.length];
+            const count = 5 + waveNumber * 2;
+            enemiesRemaining = count;
+            for (let i = 0; i < count; i++) {
+                const type = currentFaction.enemyTypes[Math.floor(Math.random() * currentFaction.enemyTypes.length)];
+                spawnEnemy(type);
+            }
+            sfxNewWave();
+        }
+
+        function fireBullet() {
+            bullets.push({
+                x: player.x, y: player.y - player.height/2,
+                vx: 0, vy: -player.bulletSpeed,
+                damage: player.bulletDamage, w: 4, h: 10
+            });
+            sfxPlayerShoot();
+        }
+
+        function enemyFire(e) {
+            enemyBullets.push({
+                x: e.x, y: e.y + e.h/2,
+                vx: (Math.random() - 0.5) * 60,
+                vy: 100 + Math.random() * 100,
+                w: 4, h: 4
+            });
+        }
+
+        function spawnStar() {
+            stars.push({
+                x: Math.random() * (canvas.width - 20) + 10, y: -20,
+                vy: 50 + Math.random() * 30,
+                size: 6 + Math.random() * 4,
+                twinkle: Math.random() * Math.PI * 2
+            });
+        }
+
+        function collectStar(s) {
+            if (player.shield < player.maxShield) {
+                player.shield++;
+                player.starsCollected++;
+                s.collected = true;
+                sfxStarCollect();
+            }
+        }
+
+        function update(dt) {
+            if (gameOver || gamePaused) return;
+
+            // Движение игрока (плавно следуем за пальцем)
+            if (isTouching) {
+                const dx = touchX - player.x;
+                const dy = touchY - player.y;
+                const dist = Math.hypot(dx, dy);
+                if (dist > 2) {
+                    const speed = Math.min(player.speed, dist / dt);
+                    player.x += (dx / dist) * speed * dt;
+                    player.y += (dy / dist) * speed * dt;
+                }
+            }
+
+            // Клавиатура (десктоп)
+            let kx = 0, ky = 0;
+            if (keys['ArrowLeft'] || keys['a']) kx--;
+            if (keys['ArrowRight'] || keys['d']) kx++;
+            if (keys['ArrowUp'] || keys['w']) ky--;
+            if (keys['ArrowDown'] || keys['s']) ky++;
+            if (kx && ky) { kx *= 0.707; ky *= 0.707; }
+            if (kx || ky) {
+                player.x += kx * player.speed * dt;
+                player.y += ky * player.speed * dt;
+            }
+
+            player.x = Math.max(player.width/2, Math.min(canvas.width - player.width/2, player.x));
+            player.y = Math.max(player.height/2, Math.min(canvas.height - player.height/2, player.y));
+
+            // Авто-огонь
+            player.fireTimer -= dt;
+            if (player.fireTimer <= 0) { player.fireTimer = player.fireRate; fireBullet(); }
+
+            // Пули игрока
+            bullets.forEach(b => b.y += b.vy * dt);
+            bullets = bullets.filter(b => b.y > -20 && b.y < canvas.height + 20);
+
+            // Вражеские пули
+            enemyBullets.forEach(b => { b.x += b.vx * dt; b.y += b.vy * dt; });
+            enemyBullets = enemyBullets.filter(b => b.x > -20 && b.x < canvas.width + 20 && b.y < canvas.height + 20);
+
+            // Враги
+            enemies.forEach(e => {
+                switch (e.pattern) {
+                    case 'straight': e.y += e.speed * dt; break;
+                    case 'zigzag': e.y += e.speed * 0.7 * dt; e.x += Math.sin(e.y * 0.02 + e.offset) * 2; break;
+                    case 'sine': e.y += e.speed * dt; e.x += Math.sin(e.y * 0.03 + e.offset) * 3; break;
+                }
+                e.shootTimer -= dt;
+                if (e.shootTimer <= 0 && e.y > 20 && e.y < canvas.height - 50) {
+                    e.shootTimer = e.shootInterval;
+                    enemyFire(e);
+                }
+            });
+            enemies = enemies.filter(e => e.y < canvas.height + 40 || (enemiesRemaining--, false));
+
+            // Попадания пуль игрока
+            bullets.forEach(b => {
+                if (b.hit) return;
+                for (let e of enemies) {
+                    if (Math.abs(b.x - e.x) < (b.w + e.w)/2 && Math.abs(b.y - e.y) < (b.h + e.h)/2) {
+                        e.hp -= b.damage; b.hit = true;
+                        sfxEnemyHit();
+                        for (let i = 0; i < 3; i++) particles.push({ x:b.x, y:b.y, vx:(Math.random()-0.5)*40, vy:(Math.random()-0.5)*40, life:0.3 });
+                        if (e.hp <= 0) {
+                            player.score += e.score; enemiesRemaining--;
+                            sfxEnemyDestroy();
+                            for (let i = 0; i < 8; i++) particles.push({ x:e.x, y:e.y, vx:(Math.random()-0.5)*80, vy:(Math.random()-0.5)*80, life:0.5 });
+                        }
+                        break;
+                    }
+                }
+            });
+            bullets = bullets.filter(b => !b.hit);
+            enemies = enemies.filter(e => e.hp > 0);
+
+            // Попадания вражеских пуль
+            enemyBullets.forEach(b => {
+                if (b.hit) return;
+                if (Math.abs(b.x - player.x) < (b.w + player.width)/2 && Math.abs(b.y - player.y) < (b.h + player.height)/2) {
+                    player.shield--; b.hit = true;
+                    sfxPlayerHit();
+                    for (let i = 0; i < 5; i++) particles.push({ x:player.x, y:player.y, vx:(Math.random()-0.5)*60, vy:(Math.random()-0.5)*60, life:0.4 });
+                    if (player.shield <= 0) { gameOver = true; sfxGameOver(); }
+                }
+            });
+            enemyBullets = enemyBullets.filter(b => !b.hit);
+
+            // Столкновения с врагами
+            enemies.forEach(e => {
+                if (Math.abs(e.x - player.x) < (e.w + player.width)/2 && Math.abs(e.y - player.y) < (e.h + player.height)/2) {
+                    player.shield--; e.hp = 0; enemiesRemaining--;
+                    sfxPlayerHit();
+                    for (let i = 0; i < 10; i++) particles.push({ x:e.x, y:e.y, vx:(Math.random()-0.5)*100, vy:(Math.random()-0.5)*100, life:0.5 });
+                    if (player.shield <= 0) { gameOver = true; sfxGameOver(); }
+                }
+            });
+
+            // Звёзды
+            starSpawnTimer += dt;
+            if (starSpawnTimer >= 8 && stars.length < 3 && Math.random() < 0.6) { starSpawnTimer = 0; spawnStar(); }
+            stars.forEach(s => s.y += s.vy * dt);
+            stars = stars.filter(s => s.y < canvas.height + 20);
+            stars.forEach(s => {
+                if (Math.hypot(s.x - player.x, s.y - player.y) < (s.size + player.width)/2) collectStar(s);
+            });
+            stars = stars.filter(s => !s.collected);
+
+            // Частицы
+            particles.forEach(p => { p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; });
+            particles = particles.filter(p => p.life > 0);
+
+            // Волны
+            if (enemiesRemaining <= 0 && enemies.length === 0) {
+                waveNumber++;
+                if (waveNumber % 3 === 0 && player.fireRate > 0.15) player.fireRate -= 0.03;
+                if (waveNumber % 4 === 0) player.maxShield = Math.min(8, player.maxShield + 1);
+                spawnWave();
+            }
+        }
+
+        // ─── ОТРИСОВКА ──────────────────────────────────────
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Фоновые звёзды
+            ctx.fillStyle = '#fff';
+            for (let i = 0; i < 50; i++) ctx.fillRect((i*37)%canvas.width, (i*53 + Date.now()*0.01)%canvas.height, 1, 1);
+
+            // Частицы
+            ctx.fillStyle = '#fff';
+            particles.forEach(p => { ctx.globalAlpha = p.life/0.5; ctx.fillRect(p.x-1, p.y-1, 2, 2); });
+            ctx.globalAlpha = 1;
+
+            // Звёзды-желания (крупнее, чтобы было видно)
+            stars.forEach(s => {
+                const twinkle = Math.sin(Date.now()*0.01 + s.twinkle)*0.3 + 0.7;
+                ctx.fillStyle = '#fff'; ctx.globalAlpha = twinkle;
+                ctx.fillRect(s.x-1, s.y-s.size/2, 2, s.size);
+                ctx.fillRect(s.x-s.size/2, s.y-1, s.size, 2);
+            });
+            ctx.globalAlpha = 1;
+
+            // Вражеские пули
+            ctx.fillStyle = '#fff';
+            enemyBullets.forEach(b => ctx.fillRect(b.x-b.w/2, b.y-b.h/2, b.w, b.h));
+
+            // Враги
+            enemies.forEach(e => {
+                ctx.fillStyle = '#000'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
+                if (e.type === 'drone' || e.type === 'royal') {
+                    ctx.beginPath(); ctx.moveTo(e.x, e.y-e.h/2); ctx.lineTo(e.x-e.w/2, e.y+e.h/2); ctx.lineTo(e.x+e.w/2, e.y+e.h/2); ctx.closePath(); ctx.fill(); ctx.stroke();
+                } else if (e.type === 'fighter' || e.type === 'scavenger') {
+                    ctx.beginPath(); ctx.moveTo(e.x, e.y-e.h/2); ctx.lineTo(e.x+e.w/2, e.y); ctx.lineTo(e.x, e.y+e.h/2); ctx.lineTo(e.x-e.w/2, e.y); ctx.closePath(); ctx.fill(); ctx.stroke();
+                } else {
+                    ctx.fillRect(e.x-e.w/2, e.y-e.h/2, e.w, e.h); ctx.strokeRect(e.x-e.w/2, e.y-e.h/2, e.w, e.h);
+                }
+                if (e.hp < e.maxHp) {
+                    ctx.fillStyle = '#fff'; ctx.fillRect(e.x-e.w/2, e.y-e.h/2-6, e.w, 2);
+                    ctx.fillStyle = '#000'; ctx.fillRect(e.x-e.w/2+1, e.y-e.h/2-5, (e.w-2)*(e.hp/e.maxHp), 1);
+                }
+            });
+
+            // Пули игрока
+            ctx.fillStyle = '#fff';
+            bullets.forEach(b => ctx.fillRect(b.x-b.w/2, b.y-b.h/2, b.w, b.h));
+
+            // Игрок
+            ctx.fillStyle = '#000'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.moveTo(player.x, player.y-player.height/2); ctx.lineTo(player.x-player.width/2, player.y+player.height/2); ctx.lineTo(player.x+player.width/2, player.y+player.height/2); ctx.closePath(); ctx.fill(); ctx.stroke();
+            ctx.fillStyle = '#fff'; ctx.fillRect(player.x-3, player.y+player.height/2, 6, 4);
+
+            // ── UI (увеличен для телефона) ──
+            ctx.fillStyle = '#fff'; ctx.font = '12px monospace';
+            ctx.fillText(`SHIELD: ${'█'.repeat(player.shield)}${'░'.repeat(player.maxShield-player.shield)}`, 10, 22);
+            ctx.fillText(`WAVE ${waveNumber}`, 10, 40);
+            ctx.fillText(currentFaction.name, 10, 58);
+            ctx.fillText(`SCORE ${player.score}`, canvas.width-110, 22);
+            ctx.fillText(`STARS ${player.starsCollected}`, canvas.width-110, 40);
+
+            // ── GAME OVER ──
+            if (gameOver) {
+                ctx.fillStyle = 'rgba(0,0,0,0.85)'; ctx.fillRect(0,0,canvas.width,canvas.height);
+                ctx.fillStyle = '#fff'; ctx.textAlign = 'center';
+                ctx.font = '24px monospace';
+                ctx.fillText('GAME OVER', canvas.width/2, canvas.height/2-40);
+                ctx.font = '16px monospace';
+                ctx.fillText(`Score: ${player.score}`, canvas.width/2, canvas.height/2+10);
+                // Кнопка RESTART
+                const btnX = canvas.width/2 - 60, btnY = canvas.height/2 + 40, btnW = 120, btnH = 40;
+                ctx.fillStyle = '#fff'; ctx.fillRect(btnX, btnY, btnW, btnH);
+                ctx.strokeStyle = '#000'; ctx.lineWidth = 2; ctx.strokeRect(btnX, btnY, btnW, btnH);
+                ctx.fillStyle = '#000'; ctx.font = '14px monospace';
+                ctx.fillText('RESTART', canvas.width/2, btnY + 26);
+                window._restartBtn = { x: btnX, y: btnY, w: btnW, h: btnH };
+                ctx.textAlign = 'left';
+            } else {
+                window._restartBtn = null;
+            }
+
+            // ── Подсказка по управлению ──
+            if (!gameOver && !isTouching && enemies.length < 3) {
+                ctx.fillStyle = '#fff'; ctx.globalAlpha = 0.4;
+                ctx.font = '12px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText('drag to move', canvas.width/2, canvas.height - 20);
+                ctx.globalAlpha = 1;
+                ctx.textAlign = 'left';
+            }
+        }
+
+        // ─── РЕСТАРТ ──────────────────────────────────────────
+        function restartGame() {
+            player.x = canvas.width/2; player.y = canvas.height-60;
+            player.shield = 5; player.maxShield = 5; player.fireRate = 0.3; player.fireTimer = 0;
+            player.score = 0; player.starsCollected = 0;
+            enemies = []; bullets = []; enemyBullets = []; stars = []; particles = [];
+            waveNumber = 1; enemiesRemaining = 0; gameOver = false; gamePaused = false;
+            starSpawnTimer = 0;
+            spawnWave();
+        }
+
+        // ─── ЗАПУСК ───────────────────────────────────────────
+        let lastTime = performance.now();
+        function loop(now) {
+            const dt = Math.min((now - lastTime) / 1000, 0.1);
+            lastTime = now;
+            update(dt);
+            draw();
+            requestAnimationFrame(loop);
+        }
+
+        spawnWave();
+        requestAnimationFrame(loop);
+        resize();
+    })();
+</script>
+</body>
+</html>
