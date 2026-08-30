@@ -1,3 +1,18 @@
 package org.spoodi.trashbox
 
-data class GameItem(val displayName: String, val fileName: String)
+enum class Category {
+    TRASHBOX,
+    NINTENDOBOX
+}
+
+enum class State {
+    NEW,
+    PLAYED
+}
+
+data class GameItem(
+    val displayName: String,
+    val fileName: String,
+    val category: Category = Category.TRASHBOX,
+    var state: State = State.NEW
+)

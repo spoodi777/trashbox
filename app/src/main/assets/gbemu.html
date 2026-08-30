@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>GameBoy</title>
+    <style>
+        * { margin:0; padding:0; box-sizing:border-box; user-select:none; }
+        body {
+            background:#000;
+            display:flex;
+            flex-direction:column;
+            align-items:center;
+            justify-content:center;
+            height:100vh;
+            overflow:hidden;
+            touch-action:manipulation;
+            font-family:sans-serif;
+        }
+        #game-container {
+            width:100%;
+            max-width:400px;
+            aspect-ratio:160/144;
+            background:#111;
+            position:relative;
+        }
+        canvas {
+            display:block;
+            width:100%;
+            height:100%;
+            image-rendering:pixelated;
+            background:#000;
+        }
+        #controls {
+            display:flex;
+            flex-wrap:wrap;
+            justify-content:center;
+            gap:8px;
+            padding:10px;
+            width:100%;
+            max-width:400px;
+            background:#1a1a1a;
+            border-top:2px solid #333;
+        }
+        .btn {
+            background:#222;
+            border:2px solid #444;
+            color:#ccc;
+            font-size:18px;
+            font-weight:bold;
+            padding:12px 18px;
+            border-radius:8px;
+            min-width:55px;
+            text-align:center;
+            cursor:pointer;
+            touch-action:manipulation;
+        }
+        .btn:active, .btn.active {
+            background:#444;
+            border-color:#888;
+            color:#fff;
+        }
+        .dpad {
+            display:grid;
+            grid-template-columns:repeat(3,1fr);
+            gap:4px;
+        }
+        .dpad .btn { padding:12px; min-width:45px; }
+    </style>
+</head>
+<body>
+<div id="game-container">
+    <canvas id="mainCanvas" width="160" height="144"></canvas>
+</div>
+<div id="controls">
+    <div class="dpad">
+        <div></div><button class="btn" data-key="up">▲</button><div></div>
+        <button class="btn" data-key="left">◀</button><button class="btn" data-key="down">▼</button><button class="btn" data-key="right">▶</button>
+    </div>
+    <div style="display:flex; gap:8px;">
+        <button class="btn" data-key="b">B</button>
+        <button class="btn" data-key="a">A</button>
+    </div>
+    <div style="display:flex; gap:8px;">
+        <button class="btn" data-key="select">Sel</button>
+        <button class="btn" data-key="start">Start</button>
+    </div>
+</div>
+
+<script>
+    function cout() {}
+
+    function pause() {
+        if (emulator) emulator.stopEmulator |= 2;
+    }
+
+    var settings = [
+        false,  // sound off
+        false,  // bios off
+        false,  // НЕ приоритет GB – даём эмулятору выбрать режим (GB/GBC)
+        1,
+        false,  // отключаем цветную палитру для GB (оставляем классику)
+        false,
+        8,
+        10,
+        20,
+        false,
+        false,
+        false,
+        false,
+        true,
+        [true, true, true, true]
+    ];
+
+    var emulator = null;
+    var canvas = document.getElementById('mainCanvas');
+
+    function startEmulator(binaryString) {
+        try {
+            emulator = new GameBoyCore(canvas, binaryString);
+            emulator.openMBC = function() { return []; };
+            emulator.openRTC = function() { return []; };
+
+            emulator.start();
+            emulator.stopEmulator = 1;
+
+            function loop() {
+                if (!emulator) return;
+                if (emulator.stopEmulator & 2) return;
+                try {
+                    emulator.run();
+                } catch (e) {
+                    if (emulator) emulator.stopEmulator |= 2;
+                    return;
+                }
+                requestAnimationFrame(loop);
+            }
+            requestAnimationFrame(loop);
+
+            bindGamepadButtons();
+
+        } catch (e) {
+            console.error('Emulator error:', e);
+        }
+    }
+
+    window.loadROMFromBase64 = function(base64Data) {
+        try {
+            var binaryString = atob(base64Data);
+            startEmulator(binaryString);
+        } catch (e) {
+            console.error('Base64 decode error:', e);
+        }
+    };
+
+    function bindGamepadButtons() {
+        var keyMap = {
+            'right': 0,
+            'left': 1,
+            'up': 2,
+            'down': 3,
+            'a': 4,
+            'b': 5,
+            'select': 6,
+            'start': 7
+        };
+
+        document.querySelectorAll('.btn').forEach(function(btn) {
+            var key = btn.dataset.key;
+            if (!key || keyMap[key] === undefined) return;
+            var keyIndex = keyMap[key];
+
+            function press(e) {
+                e.preventDefault();
+                btn.classList.add('active');
+                if (emulator && !(emulator.stopEmulator & 2)) {
+                    emulator.JoyPadEvent(keyIndex, true);
+                    if (emulator.CPUStopped) {
+                        emulator.CPUStopped = false;
+                    }
+                }
+            }
+            function release(e) {
+                e.preventDefault();
+                btn.classList.remove('active');
+                if (emulator && !(emulator.stopEmulator & 2)) {
+                    emulator.JoyPadEvent(keyIndex, false);
+                }
+            }
+            btn.addEventListener('touchstart', press, { passive: false });
+            btn.addEventListener('touchend', release, { passive: false });
+            btn.addEventListener('touchcancel', release, { passive: false });
+            btn.addEventListener('mousedown', press);
+            btn.addEventListener('mouseup', release);
+            btn.addEventListener('mouseleave', release);
+        });
+    }
+
+    window.windowingInitialize = function() {};
+
+    window.onerror = function() {
+        if (emulator) emulator.stopEmulator |= 2;
+    };
+</script>
+
+<script type="text/javascript" src="js/other/resampler.js"></script>
+<script type="text/javascript" src="js/other/XAudioServer.js"></script>
+<script type="text/javascript" src="js/other/resize.js"></script>
+<script type="text/javascript" src="js/GameBoyCore.js"></script>
+<script type="text/javascript" src="js/GameBoyIO.js"></script>
+
+</body>
+</html>

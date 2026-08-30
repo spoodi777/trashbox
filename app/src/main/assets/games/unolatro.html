@@ -1,0 +1,1202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Unolatro</title>
+    <style>
+        * { box-sizing: border-box; user-select: none; }
+        body {
+            margin: 0; min-height: 100vh;
+            background: #1a1a1a;
+            display: flex; justify-content: center; align-items: center;
+            font-family: 'Courier New', monospace;
+        }
+        .game {
+            background: #2a2a2a;
+            padding: 20px;
+            border-radius: 16px;
+            box-shadow: 0 0 30px rgba(0,0,0,0.8);
+            width: 860px;
+            max-width: 100%;
+            color: #ddd;
+        }
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            border-bottom: 2px solid #555;
+            padding-bottom: 10px;
+            margin-bottom: 15px;
+            font-size: 14px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        .boss-info { background: #222; padding: 5px 12px; border-radius: 20px; border: 1px solid #555; }
+        .boss-name { font-weight: bold; color: #fff; }
+        .boss-ability { font-size: 12px; color: #aaa; margin-left: 8px; }
+        .coins { color: #ffd700; font-weight: bold; }
+        .table {
+            background: #1e1e1e;
+            border-radius: 12px;
+            padding: 20px;
+            min-height: 140px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid #444;
+            margin-bottom: 15px;
+        }
+        .top-card { display: flex; flex-direction: column; align-items: center; }
+        .card {
+            width: 70px; height: 100px;
+            border-radius: 8px;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            font-size: 28px; font-weight: bold; color: #000;
+            background: #fff;
+            border: 2px solid #333;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.6);
+            transition: 0.15s;
+            cursor: default;
+            margin: 4px;
+            position: relative;
+        }
+        .card .color-indicator {
+            position: absolute;
+            top: 4px; left: 4px; right: 4px;
+            height: 12px;
+            border-radius: 4px 4px 0 0;
+        }
+        .card.color-red .color-indicator { background: repeating-linear-gradient(90deg, #000 0px, #000 3px, #fff 3px, #fff 6px); }
+        .card.color-blue .color-indicator { background: repeating-linear-gradient(0deg, #000 0px, #000 3px, #fff 3px, #fff 6px); }
+        .card.color-yellow .color-indicator { background: repeating-linear-gradient(45deg, #000 0px, #000 3px, #fff 3px, #fff 6px); }
+        .card.color-green .color-indicator { background: repeating-linear-gradient(-45deg, #000 0px, #000 3px, #fff 3px, #fff 6px); }
+        .card.color-red, .card.color-blue, .card.color-yellow, .card.color-green, .card.wild { background: #fff; }
+        .card.wild .color-indicator { background: repeating-conic-gradient(#000 0% 25%, #fff 0% 50%) 0 0 / 10px 10px; }
+        .card .value { margin-top: 12px; font-size: 26px; }
+        .card.player-card {
+            cursor: pointer;
+            transform: scale(0.95);
+        }
+        .card.player-card:hover { transform: scale(1.05); border-color: #fff; box-shadow: 0 0 15px rgba(255,255,255,0.3); }
+        .card.player-card.disabled { opacity: 0.4; pointer-events: none; }
+        .card.player-card.playable { border-color: #4caf50; box-shadow: 0 0 15px #4caf50; }
+        .hand {
+            display: flex; flex-wrap: wrap; justify-content: center;
+            gap: 6px; min-height: 80px; padding: 10px 0;
+        }
+        .legend {
+            display: flex; justify-content: center; gap: 12px;
+            font-size: 12px; margin-bottom: 8px; flex-wrap: wrap;
+        }
+        .legend-item { display: flex; align-items: center; gap: 4px; background: #222; padding: 2px 8px; border-radius: 12px; border: 1px solid #444; }
+        .legend-swatch { width: 20px; height: 12px; border-radius: 3px; border: 1px solid #888; }
+        .legend-swatch.red { background: repeating-linear-gradient(90deg, #000 0px, #000 2px, #fff 2px, #fff 4px); }
+        .legend-swatch.blue { background: repeating-linear-gradient(0deg, #000 0px, #000 2px, #fff 2px, #fff 4px); }
+        .legend-swatch.yellow { background: repeating-linear-gradient(45deg, #000 0px, #000 2px, #fff 2px, #fff 4px); }
+        .legend-swatch.green { background: repeating-linear-gradient(-45deg, #000 0px, #000 2px, #fff 2px, #fff 4px); }
+        .legend-swatch.wild { background: repeating-conic-gradient(#000 0% 25%, #fff 0% 50%) 0 0 / 6px 6px; }
+        .controls {
+            display: flex; gap: 15px; justify-content: center;
+            margin: 10px 0; flex-wrap: wrap;
+        }
+        button {
+            background: #333; color: #eee; border: 1px solid #666;
+            padding: 8px 20px; border-radius: 30px;
+            font-family: inherit; font-size: 14px;
+            cursor: pointer; transition: 0.2s;
+            text-transform: uppercase; letter-spacing: 1px;
+        }
+        button:hover { background: #555; border-color: #aaa; color: #fff; }
+        button:disabled { opacity: 0.3; pointer-events: none; }
+        .message {
+            text-align: center; padding: 8px; font-size: 16px;
+            min-height: 30px; background: #111; border-radius: 8px;
+            margin: 10px 0; border-left: 4px solid #666;
+        }
+        .shop {
+            background: #222; border: 2px solid #555; border-radius: 12px;
+            padding: 15px; margin-top: 15px; display: none;
+        }
+        .shop.active { display: block; }
+        .shop h3 { margin: 0 0 10px 0; text-align: center; border-bottom: 1px solid #444; padding-bottom: 8px; }
+        .shop-items { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+        .shop-item {
+            background: #2e2e2e; padding: 10px 16px; border-radius: 8px;
+            border: 1px solid #555; cursor: pointer; transition: 0.2s;
+            text-align: center; min-width: 120px;
+        }
+        .shop-item:hover { background: #3e3e3e; border-color: #aaa; }
+        .shop-item .price { color: #ffd700; }
+        .shop-item.locked { opacity: 0.5; cursor: not-allowed; }
+        .progress {
+            display: flex; justify-content: center; gap: 8px;
+            margin-bottom: 10px; font-size: 13px;
+        }
+        .progress .world {
+            padding: 2px 10px; border-radius: 12px;
+            background: #222; border: 1px solid #444;
+        }
+        .progress .world.active { border-color: #fff; background: #333; }
+        .boss-count { font-size: 13px; color: #aaa; }
+        .deck-info {
+            display: flex; gap: 20px; justify-content: center;
+            font-size: 14px; margin-bottom: 10px; flex-wrap: wrap;
+        }
+        .deck-info span { background: #222; padding: 2px 12px; border-radius: 12px; border: 1px solid #444; }
+        .footer { margin-top: 15px; text-align: center; font-size: 12px; color: #555; }
+        .color-picker-overlay {
+            display: none;
+            position: fixed;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: rgba(0,0,0,0.8);
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+        }
+        .color-picker-overlay.active { display: flex; }
+        .color-picker {
+            background: #222;
+            border: 2px solid #555;
+            border-radius: 16px;
+            padding: 30px;
+            text-align: center;
+            max-width: 400px;
+            width: 90%;
+        }
+        .color-picker h2 { color: #fff; margin-top: 0; }
+        .color-picker .options {
+            display: flex;
+            gap: 15px;
+            justify-content: center;
+            flex-wrap: wrap;
+            margin: 20px 0;
+        }
+        .color-picker .color-btn {
+            width: 80px;
+            height: 80px;
+            border-radius: 12px;
+            border: 2px solid #555;
+            background: #fff;
+            cursor: pointer;
+            transition: 0.2s;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+            color: #000;
+            font-size: 14px;
+        }
+        .color-picker .color-btn:hover { border-color: #fff; transform: scale(1.05); }
+        .color-picker .color-btn .swatch {
+            width: 40px;
+            height: 20px;
+            border-radius: 4px;
+            border: 1px solid #000;
+            margin-bottom: 6px;
+        }
+        .color-picker .color-btn .swatch.red { background: repeating-linear-gradient(90deg, #000 0px, #000 2px, #fff 2px, #fff 4px); }
+        .color-picker .color-btn .swatch.blue { background: repeating-linear-gradient(0deg, #000 0px, #000 2px, #fff 2px, #fff 4px); }
+        .color-picker .color-btn .swatch.yellow { background: repeating-linear-gradient(45deg, #000 0px, #000 2px, #fff 2px, #fff 4px); }
+        .color-picker .color-btn .swatch.green { background: repeating-linear-gradient(-45deg, #000 0px, #000 2px, #fff 2px, #fff 4px); }
+        @media (max-width: 600px) {
+            .card { width: 55px; height: 80px; font-size: 20px; }
+            .card .value { font-size: 20px; }
+            .game { padding: 10px; }
+            .color-picker .color-btn { width: 60px; height: 60px; }
+        }
+    </style>
+</head>
+<body>
+<div class="game" id="app">
+    <div class="header">
+        <div class="boss-info">
+            <span class="boss-name" id="bossName">Boss</span>
+            <span class="boss-ability" id="bossAbility">[ability]</span>
+        </div>
+        <div>
+            <span class="coins" id="coinsDisplay">🪙 0</span>
+            <span class="boss-count" id="bossCount">World 1 · Boss 1/5</span>
+        </div>
+    </div>
+
+    <div class="progress" id="progressBar">
+        <span class="world active">World 1</span>
+        <span class="world">World 2</span>
+        <span class="world">World 3</span>
+        <span class="world">World 4</span>
+    </div>
+
+    <div class="deck-info">
+        <span>🃏 Player: <span id="playerDeckCount">0</span> in deck</span>
+        <span>🃏 Boss: <span id="bossDeckCount">0</span> in deck</span>
+        <span>✋ Hand: <span id="playerHandCount">0</span></span>
+        <span id="bossHandDisplay">👹 Boss hand: <span id="bossHandCount">0</span></span>
+    </div>
+
+    <div class="legend">
+        <span class="legend-item"><span class="legend-swatch red"></span> Red</span>
+        <span class="legend-item"><span class="legend-swatch blue"></span> Blue</span>
+        <span class="legend-item"><span class="legend-swatch yellow"></span> Yellow</span>
+        <span class="legend-item"><span class="legend-swatch green"></span> Green</span>
+        <span class="legend-item"><span class="legend-swatch wild"></span> Wild</span>
+    </div>
+
+    <div class="table">
+        <div class="top-card" id="topCardDisplay">
+            <div class="card" id="topCard">🃏</div>
+        </div>
+        <div style="margin-top: 10px; font-size: 13px; color: #aaa;" id="turnIndicator">Your turn</div>
+    </div>
+
+    <div class="hand" id="playerHand"></div>
+
+    <div class="controls">
+        <button id="drawBtn">📥 Draw card</button>
+        <button id="endTurnBtn" disabled>⏩ Skip turn</button>
+        <button id="restartBtn" style="background:#3a1a1a;">🔄 New game</button>
+    </div>
+
+    <div class="message" id="message">Click a card to play</div>
+
+    <div class="shop" id="shop">
+        <h3>🏪 Shop</h3>
+        <div class="shop-items" id="shopItems"></div>
+        <button id="shopCloseBtn" style="margin-top:10px;">Continue</button>
+    </div>
+
+    <div class="footer">UNO Roguelike · B&W · 4 worlds · 5 bosses</div>
+</div>
+
+<div class="color-picker-overlay" id="colorPickerOverlay">
+    <div class="color-picker">
+        <h2>Choose a color</h2>
+        <div class="options" id="colorOptions">
+            <button class="color-btn" data-color="red"><span class="swatch red"></span>Red</button>
+            <button class="color-btn" data-color="blue"><span class="swatch blue"></span>Blue</button>
+            <button class="color-btn" data-color="yellow"><span class="swatch yellow"></span>Yellow</button>
+            <button class="color-btn" data-color="green"><span class="swatch green"></span>Green</button>
+        </div>
+    </div>
+</div>
+
+<script>
+// ===================================================================
+// 0. SOUND FX (Web Audio API)
+// ===================================================================
+class SoundFX {
+    constructor() {
+        this.ctx = null;
+        this.enabled = true;
+        this.initOnFirstClick = this.initOnFirstClick.bind(this);
+        document.addEventListener('click', this.initOnFirstClick, { once: true });
+    }
+
+    initOnFirstClick() {
+        try {
+            this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+            if (this.ctx.state === 'suspended') {
+                this.ctx.resume();
+            }
+        } catch(e) { this.enabled = false; }
+    }
+
+    play(freq, duration, type='sine', volume=0.2, delay=0) {
+        if (!this.enabled || !this.ctx) return;
+        try {
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, this.ctx.currentTime + delay);
+            gain.gain.setValueAtTime(volume, this.ctx.currentTime + delay);
+            gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + delay + duration);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(this.ctx.currentTime + delay);
+            osc.stop(this.ctx.currentTime + delay + duration);
+        } catch(e) {}
+    }
+
+    // разные эффекты
+    drawCard() {
+        this.play(800, 0.08, 'sine', 0.15);
+        setTimeout(() => this.play(1200, 0.06, 'sine', 0.10), 80);
+    }
+
+    playCard() {
+        this.play(600, 0.1, 'sine', 0.2);
+        this.play(900, 0.08, 'sine', 0.12, 0.05);
+    }
+
+    bossTurn() {
+        this.play(200, 0.2, 'sawtooth', 0.15);
+        setTimeout(() => this.play(150, 0.25, 'sawtooth', 0.10), 150);
+    }
+
+    victory() {
+        const notes = [523, 659, 784, 1047];
+        notes.forEach((f, i) => {
+            this.play(f, 0.15, 'sine', 0.15, i*0.12);
+        });
+    }
+
+    defeat() {
+        const notes = [400, 350, 300, 250];
+        notes.forEach((f, i) => {
+            this.play(f, 0.2, 'sawtooth', 0.12, i*0.15);
+        });
+    }
+
+    shopOpen() {
+        this.play(1000, 0.1, 'sine', 0.1);
+        setTimeout(() => this.play(1500, 0.1, 'sine', 0.08), 100);
+        setTimeout(() => this.play(2000, 0.15, 'sine', 0.06), 200);
+    }
+
+    purchase() {
+        this.play(800, 0.08, 'sine', 0.15);
+        setTimeout(() => this.play(1200, 0.08, 'sine', 0.12), 80);
+        setTimeout(() => this.play(1600, 0.1, 'sine', 0.10), 160);
+    }
+
+    skipTurn() {
+        this.play(300, 0.1, 'triangle', 0.1);
+    }
+}
+
+// ===================================================================
+// 1. CONSTANTS & HELPERS
+// ===================================================================
+
+const COLORS = ['red', 'blue', 'yellow', 'green'];
+const COLOR_NAMES = { red:'Red', blue:'Blue', yellow:'Yellow', green:'Green' };
+const VALUES = ['0','1','2','3','4','5','6','7','8','9'];
+const SPECIALS = ['+2', 'skip', 'reverse'];
+const WILDS = ['+4', 'color change'];
+
+function createDeck() {
+    let deck = [];
+    for (let color of COLORS) {
+        for (let val of VALUES) deck.push({ color, value: val, type: 'number' });
+        for (let sp of SPECIALS) deck.push({ color, value: sp, type: 'special' });
+    }
+    for (let w of WILDS) {
+        for (let i=0; i<2; i++) deck.push({ color: 'wild', value: w, type: 'wild' });
+    }
+    return shuffle(deck);
+}
+
+function shuffle(arr) {
+    for (let i = arr.length-1; i>0; i--) {
+        let j = Math.floor(Math.random()*(i+1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+}
+
+// ===================================================================
+// 2. BOSS GENERATION (balanced abilities)
+// ===================================================================
+
+const NAME_POOLS = [
+    ['Günther', 'Pascal', 'Ravendal', 'Ludwig', 'Klaus'],
+    ['Helga', 'Siegfried', 'Brunhilda', 'Wolfgang', 'Greta'],
+    ['Erwin', 'Frieda', 'Otto', 'Ilse', 'Kurt'],
+    ['Anna', 'Franz', 'Lieselotte', 'Dieter', 'Ursula']
+];
+
+function makeAbility(bossIndex, isEpic) {
+    const simplePool = [
+        { id: 's1', desc: 'Boss\'s +2 cards give +X', apply: (boss, player, idx) => {
+            boss.bonusPlus2 = 2 + idx * 2;
+        }},
+        { id: 's2', desc: 'Boss starts with +1 card', apply: (boss, player, idx) => {
+            boss.extraCards = 1 + Math.floor(idx/2);
+        }},
+        { id: 's4', desc: 'All boss reverses act twice', apply: (boss) => { boss.doubleReverse = true; } },
+        { id: 's5', desc: 'Boss draws 1 fewer card on penalty', apply: (boss, player, idx) => {
+            boss.drawLess = 1 + Math.floor(idx/2);
+        }},
+        { id: 's6', desc: 'Player must discard 2 cards per turn', apply: (boss, player) => { player.needToPlay = 2; } },
+        { id: 's8', desc: 'Boss blocks skip cards', apply: (boss) => { boss.blockSkips = true; } },
+        { id: 's9', desc: 'Player starts with 6 cards', apply: (boss, player) => { player.startCards = 6; } },
+        { id: 's10', desc: 'Boss sees player\'s hand', apply: (boss) => { boss.seesPlayerHand = true; } },
+        { id: 's11', desc: 'Wild color is random (player cannot choose)', apply: (boss, player) => {
+            player.cannotChooseWildColor = true;
+        }},
+        { id: 's12', desc: 'Boss starts with 2 extra wild cards', apply: (boss) => {
+            boss.extraWilds = 2;
+        }},
+        { id: 's13', desc: 'Boss\'s wild +4 becomes +6', apply: (boss) => {
+            boss.wildPlus4Bonus = 2;
+        }},
+        { id: 's14', desc: 'Player cannot see boss\'s hand size', apply: (boss) => {
+            boss.hideHandSize = true;
+        }},
+    ];
+
+    const epicPool = [
+        { id: 'e1', desc: 'Swap decks with player', apply: (boss, player) => {
+            [player.hand, boss.hand] = [boss.hand, player.hand];
+            [player.deck, boss.deck] = [boss.deck, player.deck];
+        }},
+        { id: 'e2', desc: 'Burn all wild cards from player', apply: (boss, player) => {
+            player.hand = player.hand.filter(c => c.type !== 'wild');
+            player.deck = player.deck.filter(c => c.type !== 'wild');
+        }},
+        { id: 'e3', desc: 'Each turn boss steals a card from player', apply: (boss) => { boss.stealPerTurn = true; } },
+        { id: 'e4', desc: 'Player must play two cards per turn', apply: (boss, player) => { player.needToPlay = 2; } },
+        { id: 'e5', desc: 'All player cards become one color (random)', apply: (boss, player) => {
+            let randColor = COLORS[Math.floor(Math.random()*COLORS.length)];
+            player.hand.forEach(c => { if (c.type !== 'wild') c.color = randColor; });
+            player.deck.forEach(c => { if (c.type !== 'wild') c.color = randColor; });
+        }},
+        { id: 'e6', desc: 'Boss starts with 5 cards, player with 4', apply: (boss, player) => {
+            boss.startCards = 5; player.startCards = 4;
+        }},
+        { id: 'e7', desc: 'Player cannot use +2 and +4', apply: (boss, player) => { player.blockDrawCards = true; } },
+        { id: 'e8', desc: 'Every time player draws, boss draws two', apply: (boss) => { boss.drawDoubleOnPlayerDraw = true; } },
+    ];
+
+    let pool = isEpic ? epicPool : simplePool;
+    let ability = pool[Math.floor(Math.random() * pool.length)];
+    return {
+        desc: ability.desc,
+        apply: (boss, player) => {
+            ability.apply(boss, player, bossIndex);
+        }
+    };
+}
+
+function generateBoss(worldIndex, bossIndex) {
+    let namePool = NAME_POOLS[worldIndex % NAME_POOLS.length];
+    let name = namePool[bossIndex % namePool.length];
+    if (bossIndex > 0) {
+        let variants = [' the Elder', ' the Younger', ' the Dark', ' the Bright', ' the Fearsome'];
+        name += variants[bossIndex % variants.length];
+    }
+    let isEpic = (bossIndex === 4);
+    let ability = makeAbility(bossIndex, isEpic);
+
+    let boss = {
+        name, ability, isEpic,
+        bonusPlus2: 0,
+        extraCards: 0,
+        doubleReverse: false,
+        drawLess: 0,
+        blockSkips: false,
+        seesPlayerHand: false,
+        stealPerTurn: false,
+        drawDoubleOnPlayerDraw: false,
+        startCards: 7 + bossIndex,
+        extraWilds: 0,
+        wildPlus4Bonus: 0,
+        hideHandSize: false,
+        hand: [],
+        deck: []
+    };
+    return boss;
+}
+
+// ===================================================================
+// 3. MAIN GAME ENGINE
+// ===================================================================
+
+class Game {
+    constructor() {
+        this.sound = new SoundFX();
+
+        this.world = 0;
+        this.bossIndex = 0;
+        this.coins = 0;
+        this.gameOver = false;
+        this.playerTurn = true;
+        this.playedThisTurn = 0;
+        this.hasDrawnThisTurn = false;
+        this.isGameStarted = false;
+        this.message = '';
+        this.player = { hand: [], deck: [], blockWild: false, blockDrawCards: false, hideTopColor: false, needToPlay: 1, startCards: 7, cannotChooseWildColor: false };
+        this.boss = null;
+        this.topCard = null;
+        this.direction = 1;
+        this.isProcessingShop = false;
+
+        this.upgradeLevels = {
+            removeCard: 0,
+            addPlus2: 0,
+            upgradePlus2: 0,
+            getWildColor: 0,
+            getWildPlus4: 0
+        };
+
+        this.initGame();
+    }
+
+    initGame() {
+        this.gameOver = false;
+        this.playerTurn = true;
+        this.playedThisTurn = 0;
+        this.hasDrawnThisTurn = false;
+        this.isGameStarted = true;
+
+        this.player.hand = [];
+        this.player.deck = createDeck();
+        this.player.blockWild = false;
+        this.player.blockDrawCards = false;
+        this.player.hideTopColor = false;
+        this.player.needToPlay = 1;
+        this.player.startCards = 7;
+        this.player.cannotChooseWildColor = false;
+
+        this.boss = generateBoss(this.world, this.bossIndex);
+        this.boss.deck = createDeck();
+
+        this.boss.ability.apply(this.boss, this.player);
+
+        this.dealCards();
+
+        if (this.boss.extraWilds > 0) {
+            for (let i=0; i<this.boss.extraWilds; i++) {
+                let card = { color: 'wild', value: 'color change', type: 'wild' };
+                this.boss.hand.push(card);
+            }
+        }
+
+        this.topCard = this.drawFromDeck(this.player, true);
+        if (!this.topCard) { this.player.deck = createDeck(); this.topCard = this.drawFromDeck(this.player, true); }
+        if (this.topCard && this.topCard.type === 'wild') {
+            this.topCard.color = COLORS[Math.floor(Math.random() * COLORS.length)];
+        }
+
+        this.updateUI();
+        this.logMessage('Game started! Your turn.');
+        this.sound.play(500, 0.1, 'sine', 0.1); // стартовый сигнал
+    }
+
+    dealCards() {
+        let pStart = this.player.startCards || 7;
+        let bStart = this.boss.startCards || 7;
+        if (this.boss.extraCards) bStart += this.boss.extraCards;
+        this.player.hand = [];
+        this.boss.hand = [];
+        for (let i=0; i<pStart; i++) { let c = this.drawFromDeck(this.player, false); if (c) this.player.hand.push(c); }
+        for (let i=0; i<bStart; i++) { let c = this.drawFromDeck(this.boss, false); if (c) this.boss.hand.push(c); }
+    }
+
+    drawFromDeck(owner, isTop) {
+        if (!owner.deck || owner.deck.length === 0) {
+            if (owner === this.player) {
+                return null;
+            } else if (owner === this.boss) {
+                owner.deck = createDeck();
+                if (owner.deck.length === 0) return null;
+            }
+        }
+        return owner.deck.pop();
+    }
+
+    playerHasPlayable() {
+        for (let card of this.player.hand) {
+            if (this.canPlay(card, this.topCard, this.player)) return true;
+        }
+        return false;
+    }
+
+    playerPlayCard(index) {
+        if (this.gameOver || !this.playerTurn) return false;
+        if (this.playedThisTurn >= this.player.needToPlay) {
+            this.logMessage('You already played enough cards this turn.');
+            return false;
+        }
+        let card = this.player.hand[index];
+        if (!card) return false;
+        if (!this.canPlay(card, this.topCard, this.player)) {
+            this.logMessage('This card does not match.');
+            return false;
+        }
+
+        if (card.type === 'wild') {
+            if (this.player.cannotChooseWildColor) {
+                card.chosenColor = COLORS[Math.floor(Math.random() * COLORS.length)];
+                this.logMessage(`Color changed to ${COLOR_NAMES[card.chosenColor]} (random).`);
+                this.finishPlayCard(index, card);
+            } else {
+                this.showColorPicker((chosenColor) => {
+                    card.chosenColor = chosenColor;
+                    this.logMessage(`Color changed to ${COLOR_NAMES[chosenColor]}.`);
+                    this.finishPlayCard(index, card);
+                });
+            }
+        } else {
+            this.finishPlayCard(index, card);
+        }
+        return true;
+    }
+
+    finishPlayCard(index, card) {
+        this.player.hand.splice(index, 1);
+        this.topCard = card;
+        if (card.type === 'wild' && card.chosenColor) {
+            this.topCard.color = card.chosenColor;
+            card.color = card.chosenColor;
+        }
+        this.playedThisTurn++;
+        this.hasDrawnThisTurn = false;
+
+        this.sound.playCard();
+
+        this.applyCardEffect(card, this.player, this.boss);
+
+        if (this.player.hand.length === 0) {
+            this.gameOver = true;
+            const reward = this.calcReward();
+            this.coins += reward;
+            this.logMessage(`🎉 You defeated the boss! +${reward} 🪙`);
+            this.sound.victory();
+            this.updateUI();
+            this.showShop();
+            return;
+        }
+
+        if (this.playedThisTurn >= this.player.needToPlay) {
+            this.endPlayerTurn();
+        } else {
+            this.logMessage(`Played ${this.playedThisTurn}/${this.player.needToPlay}. Your turn.`);
+            this.updateUI();
+        }
+    }
+
+    showColorPicker(callback) {
+        const overlay = document.getElementById('colorPickerOverlay');
+        overlay.classList.add('active');
+        const buttons = document.querySelectorAll('#colorOptions .color-btn');
+        buttons.forEach(btn => {
+            btn.onclick = () => {
+                overlay.classList.remove('active');
+                callback(btn.dataset.color);
+            };
+        });
+    }
+
+    endPlayerTurn() {
+        this.playerTurn = false;
+        this.playedThisTurn = 0;
+        this.hasDrawnThisTurn = false;
+        this.logMessage('Boss turn...');
+        this.sound.bossTurn();
+        this.updateUI();
+        setTimeout(() => this.bossTurn(), 600);
+    }
+
+    canPlay(card, top, player) {
+        if (player.blockWild && card.type === 'wild') return false;
+        if (player.blockDrawCards && (card.value === '+2' || card.value === '+4')) return false;
+        if (player.hideTopColor) {
+            if (card.type === 'wild') return true;
+            if (card.value === top.value) return true;
+            return false;
+        }
+        if (card.type === 'wild') return true;
+        if (card.color === top.color) return true;
+        if (card.value === top.value) return true;
+        return false;
+    }
+
+    applyCardEffect(card, player, boss) {
+        if (card.type === 'special') {
+            if (card.value === '+2') {
+                let drawCount = 2 + (boss.bonusPlus2 || 0);
+                if (boss.drawLess) drawCount = Math.max(0, drawCount - boss.drawLess);
+                if (this.playerTurn) {
+                    for (let i=0; i<drawCount; i++) {
+                        let c = this.drawFromDeck(boss, false);
+                        if (c) boss.hand.push(c);
+                    }
+                    this.logMessage(`Boss drew ${drawCount} cards.`);
+                } else {
+                    for (let i=0; i<drawCount; i++) {
+                        let c = this.drawFromDeck(player, false);
+                        if (c) player.hand.push(c);
+                    }
+                    this.logMessage(`You drew ${drawCount} cards.`);
+                }
+            } else if (card.value === 'skip') {
+                if (boss.blockSkips && this.playerTurn) {
+                    this.logMessage('Boss blocks skip!');
+                } else {
+                    if (this.playerTurn) {
+                        this.playerTurn = true;
+                        this.playedThisTurn = 0;
+                        this.logMessage('Boss skips turn! Your turn.');
+                        this.updateUI();
+                        return;
+                    } else {
+                        this.playerTurn = false;
+                        this.logMessage('You skip turn!');
+                        this.updateUI();
+                        setTimeout(() => this.bossTurn(), 600);
+                        return;
+                    }
+                }
+            } else if (card.value === 'reverse') {
+                if (boss.doubleReverse && !this.playerTurn) {
+                    this.logMessage('Reverse (double) — you skip turn.');
+                    this.playerTurn = false;
+                    this.updateUI();
+                    setTimeout(() => this.bossTurn(), 600);
+                    return;
+                } else {
+                    if (this.playerTurn) {
+                        this.playerTurn = false;
+                        this.logMessage('Reverse — boss turn.');
+                    } else {
+                        this.playerTurn = true;
+                        this.logMessage('Reverse — your turn.');
+                    }
+                }
+            }
+        } else if (card.type === 'wild') {
+            if (card.value === '+4') {
+                let drawCount = 4 + (boss.bonusPlus2 || 0) + (boss.wildPlus4Bonus || 0);
+                if (boss.drawLess) drawCount = Math.max(0, drawCount - boss.drawLess);
+                if (this.playerTurn) {
+                    for (let i=0; i<drawCount; i++) {
+                        let c = this.drawFromDeck(boss, false);
+                        if (c) boss.hand.push(c);
+                    }
+                    this.logMessage(`Boss drew ${drawCount} cards (wild +4).`);
+                } else {
+                    for (let i=0; i<drawCount; i++) {
+                        let c = this.drawFromDeck(player, false);
+                        if (c) player.hand.push(c);
+                    }
+                    this.logMessage(`You drew ${drawCount} cards (wild +4).`);
+                    this.updateUI();
+                }
+            } else if (card.value === 'color change') {
+                this.logMessage(`Color changed to ${COLOR_NAMES[card.color]}.`);
+            }
+        }
+
+        if (!this.gameOver && this.playerTurn) {
+            if (this.playedThisTurn >= this.player.needToPlay) {
+                this.endPlayerTurn();
+            }
+        }
+    }
+
+    bossTurn() {
+        if (this.gameOver) return;
+        if (this.playerTurn) return;
+
+        if (this.boss.stealPerTurn && this.player.hand.length > 0) {
+            let stolen = this.player.hand.pop();
+            this.boss.hand.push(stolen);
+            this.logMessage('Boss stole a card from you!');
+        }
+
+        let played = false;
+        for (let i=0; i<this.boss.hand.length; i++) {
+            let card = this.boss.hand[i];
+            if (this.canPlay(card, this.topCard, this.boss)) {
+                if (card.type === 'wild') {
+                    card.chosenColor = COLORS[Math.floor(Math.random() * COLORS.length)];
+                    card.color = card.chosenColor;
+                    this.logMessage(`Boss changed color to ${COLOR_NAMES[card.chosenColor]}.`);
+                }
+                this.boss.hand.splice(i, 1);
+                this.topCard = card;
+                played = true;
+                this.sound.bossTurn(); // звук хода босса
+                this.applyCardEffect(card, this.player, this.boss);
+                break;
+            }
+        }
+
+        if (!played) {
+            let drawn = this.drawFromDeck(this.boss, false);
+            if (drawn) {
+                this.boss.hand.push(drawn);
+                this.logMessage('Boss drew a card.');
+            } else {
+                this.logMessage('Boss has no cards in deck!');
+            }
+        }
+
+        if (this.boss.hand.length === 0) {
+            this.gameOver = true;
+            this.logMessage('💀 Boss defeated you! Game over.');
+            this.sound.defeat();
+            this.updateUI();
+            return;
+        }
+
+        if (!this.gameOver) {
+            this.playerTurn = true;
+            this.playedThisTurn = 0;
+            this.hasDrawnThisTurn = false;
+            if (!this.playerHasPlayable()) {
+                if (this.player.deck.length === 0) {
+                    this.gameOver = true;
+                    this.logMessage('😵 You have no cards in deck and nothing to play. You lose!');
+                    this.sound.defeat();
+                    this.updateUI();
+                    return;
+                } else {
+                    this.logMessage('You have no matching card. Draw or skip.');
+                }
+            } else {
+                this.logMessage('Your turn.');
+            }
+            this.updateUI();
+        }
+    }
+
+    playerDraw() {
+        if (this.gameOver || !this.playerTurn) return;
+        if (this.hasDrawnThisTurn) {
+            this.logMessage('You already drew this turn.');
+            return;
+        }
+        if (this.playedThisTurn >= this.player.needToPlay) {
+            this.logMessage('You already played enough cards this turn.');
+            return;
+        }
+        let card = this.drawFromDeck(this.player, false);
+        if (card) {
+            this.player.hand.push(card);
+            this.hasDrawnThisTurn = true;
+            this.logMessage('You drew a card.');
+            this.sound.drawCard();
+            if (this.canPlay(card, this.topCard, this.player)) {
+                this.logMessage('Drawn card matches! You can play it.');
+            } else {
+                if (!this.playerHasPlayable()) {
+                    if (this.player.deck.length === 0) {
+                        this.gameOver = true;
+                        this.logMessage('😵 You have no cards in deck and nothing to play. You lose!');
+                        this.sound.defeat();
+                        this.updateUI();
+                        return;
+                    }
+                    this.logMessage('No matching cards. You may skip turn.');
+                }
+            }
+            if (this.boss.drawDoubleOnPlayerDraw) {
+                for (let i=0; i<2; i++) {
+                    let c = this.drawFromDeck(this.boss, false);
+                    if (c) this.boss.hand.push(c);
+                }
+                this.logMessage('Boss drew two cards (ability).');
+            }
+        } else {
+            this.logMessage('Your deck is empty!');
+            if (!this.playerHasPlayable()) {
+                this.gameOver = true;
+                this.logMessage('😵 You have no cards in deck and nothing to play. You lose!');
+                this.sound.defeat();
+                this.updateUI();
+                return;
+            }
+        }
+        this.updateUI();
+    }
+
+    playerSkip() {
+        if (this.gameOver || !this.playerTurn) return;
+        if (this.playedThisTurn >= this.player.needToPlay) {
+            this.endPlayerTurn();
+            return;
+        }
+        if (this.playedThisTurn > 0 || !this.playerHasPlayable()) {
+            this.sound.skipTurn();
+            this.endPlayerTurn();
+            return;
+        }
+        this.logMessage('You must play or draw a card.');
+        this.updateUI();
+    }
+
+    calcReward() {
+        const totalCards = this.player.hand.length + this.player.deck.length;
+        const base = 10 + this.world * 5 + this.bossIndex * 5;
+        return totalCards * base;
+    }
+
+    // ====== SHOP with upgrades ======
+    showShop() {
+        if (this.gameOver && this.player.hand.length === 0) {
+            document.getElementById('shop').classList.add('active');
+            this.sound.shopOpen();
+            this.renderShopItems();
+            this.logMessage('Choose an upgrade in the shop.');
+        } else {
+            this.logMessage('You lost. Start a new game.');
+        }
+        this.updateUI();
+    }
+
+    renderShopItems() {
+        let container = document.getElementById('shopItems');
+        container.innerHTML = '';
+
+        const lvlRemove = this.upgradeLevels.removeCard;
+        const lvlAddPlus2 = this.upgradeLevels.addPlus2;
+        const lvlUpgradePlus2 = this.upgradeLevels.upgradePlus2;
+        const lvlWildColor = this.upgradeLevels.getWildColor;
+        const lvlWildPlus4 = this.upgradeLevels.getWildPlus4;
+
+        const costRemove = 50 + lvlRemove * 30;
+        const costAddPlus2 = 80 + lvlAddPlus2 * 30;
+        const costUpgradePlus2 = 120 + lvlUpgradePlus2 * 30;
+        const costWildColor = 100 + lvlWildColor * 30;
+        const costWildPlus4 = 150 + lvlWildPlus4 * 30;
+
+        const shopItems = [
+            {
+                name: `Remove random card (lvl ${lvlRemove})`,
+                cost: costRemove,
+                action: () => {
+                    if (this.player.hand.length > 0) {
+                        let idx = Math.floor(Math.random() * this.player.hand.length);
+                        this.player.hand.splice(idx, 1);
+                        this.logMessage('Card removed.');
+                    } else { this.logMessage('No cards to remove.'); }
+                },
+                levelKey: 'removeCard'
+            },
+            {
+                name: `Add +2 (random color) lvl ${lvlAddPlus2}`,
+                cost: costAddPlus2,
+                action: () => {
+                    let card = { color: COLORS[Math.floor(Math.random()*COLORS.length)], value: '+2', type: 'special' };
+                    this.player.deck.push(card);
+                    this.logMessage('Added +2 to deck.');
+                },
+                levelKey: 'addPlus2'
+            },
+            {
+                name: `Upgrade all +2 → +${4 + lvlUpgradePlus2*2} (lvl ${lvlUpgradePlus2})`,
+                cost: costUpgradePlus2,
+                action: () => {
+                    const target = 4 + lvlUpgradePlus2 * 2;
+                    this.player.deck.forEach(c => { if (c.value === '+2') c.value = `+${target}`; });
+                    this.player.hand.forEach(c => { if (c.value === '+2') c.value = `+${target}`; });
+                    this.logMessage(`All +2 became +${target}.`);
+                },
+                levelKey: 'upgradePlus2'
+            },
+            {
+                name: `Get wild card (color change) lvl ${lvlWildColor}`,
+                cost: costWildColor,
+                action: () => {
+                    let card = { color: 'wild', value: 'color change', type: 'wild' };
+                    this.player.hand.push(card);
+                    this.logMessage('You got a wild card.');
+                },
+                levelKey: 'getWildColor'
+            },
+            {
+                name: `Get wild +4 lvl ${lvlWildPlus4}`,
+                cost: costWildPlus4,
+                action: () => {
+                    let card = { color: 'wild', value: '+4', type: 'wild' };
+                    this.player.hand.push(card);
+                    this.logMessage('You got a wild +4.');
+                },
+                levelKey: 'getWildPlus4'
+            },
+        ];
+
+        let shuffled = shuffle([...shopItems]);
+        let chosen = shuffled.slice(0, 3);
+
+        for (let item of chosen) {
+            let div = document.createElement('div');
+            div.className = 'shop-item';
+            div.innerHTML = `<div>${item.name}</div><div class="price">🪙 ${item.cost}</div>`;
+            if (this.coins < item.cost) {
+                div.classList.add('locked');
+            }
+            div.addEventListener('click', () => {
+                if (this.isProcessingShop) return;
+                if (this.coins < item.cost) {
+                    this.logMessage('Not enough coins!');
+                    return;
+                }
+                this.isProcessingShop = true;
+                this.coins -= item.cost;
+                item.action();
+                this.sound.purchase();
+                this.upgradeLevels[item.levelKey] = (this.upgradeLevels[item.levelKey] || 0) + 1;
+                this.closeShopAndContinue();
+            });
+            container.appendChild(div);
+        }
+
+        let skipDiv = document.createElement('div');
+        skipDiv.className = 'shop-item';
+        skipDiv.innerHTML = `<div>Skip</div><div class="price">0 🪙</div>`;
+        skipDiv.addEventListener('click', () => {
+            if (this.isProcessingShop) return;
+            this.isProcessingShop = true;
+            this.closeShopAndContinue();
+        });
+        container.appendChild(skipDiv);
+    }
+
+    closeShopAndContinue() {
+        document.getElementById('shop').classList.remove('active');
+        this.continueAfterShop();
+        this.isProcessingShop = false;
+    }
+
+    continueAfterShop() {
+        if (this.bossIndex < 4) {
+            this.bossIndex++;
+            this.initGame();
+        } else {
+            if (this.world < 3) {
+                this.world++;
+                this.bossIndex = 0;
+                this.initGame();
+            } else {
+                this.logMessage('🏆 Congratulations! You completed all worlds!');
+                this.sound.victory();
+                this.gameOver = true;
+                this.updateUI();
+            }
+        }
+        document.getElementById('shop').classList.remove('active');
+    }
+
+    // ====== UI UPDATE ======
+    updateUI() {
+        document.getElementById('bossName').textContent = this.boss ? this.boss.name : '—';
+        document.getElementById('bossAbility').textContent = this.boss ? `[${this.boss.ability.desc}]` : '';
+        document.getElementById('bossCount').textContent = `World ${this.world+1} · Boss ${this.bossIndex+1}/5`;
+        document.getElementById('coinsDisplay').textContent = `🪙 ${this.coins}`;
+
+        document.querySelectorAll('.world').forEach((el, i) => {
+            el.classList.toggle('active', i === this.world);
+        });
+
+        document.getElementById('playerDeckCount').textContent = this.player.deck ? this.player.deck.length : 0;
+        document.getElementById('bossDeckCount').textContent = this.boss && this.boss.deck ? this.boss.deck.length : 0;
+        document.getElementById('playerHandCount').textContent = this.player.hand ? this.player.hand.length : 0;
+
+        if (this.boss && this.boss.hideHandSize) {
+            document.getElementById('bossHandCount').textContent = '?';
+        } else {
+            document.getElementById('bossHandCount').textContent = this.boss && this.boss.hand ? this.boss.hand.length : 0;
+        }
+
+        let topCardEl = document.getElementById('topCard');
+        if (this.topCard) {
+            let card = this.topCard;
+            let colorClass;
+            if (card.type === 'wild' && card.chosenColor) {
+                colorClass = 'color-' + card.chosenColor;
+            } else if (card.type === 'wild') {
+                colorClass = 'wild';
+            } else {
+                colorClass = 'color-' + card.color;
+            }
+            let valueDisplay = card.value;
+            if (card.type === 'wild' && card.value === 'color change') valueDisplay = '🌈';
+            else if (card.type === 'wild' && card.value === '+4') valueDisplay = '+4';
+            else if (card.value === 'reverse') valueDisplay = '⟳';
+            else if (card.value === 'skip') valueDisplay = '⏭';
+            topCardEl.className = `card ${colorClass}`;
+            topCardEl.innerHTML = `<div class="color-indicator"></div><div class="value">${valueDisplay}</div>`;
+        } else {
+            topCardEl.className = 'card';
+            topCardEl.innerHTML = '🃏';
+        }
+
+        let handContainer = document.getElementById('playerHand');
+        handContainer.innerHTML = '';
+        if (this.player.hand) {
+            this.player.hand.forEach((card, index) => {
+                let div = document.createElement('div');
+                let colorClass = card.type === 'wild' ? 'wild' : 'color-'+card.color;
+                let valueDisplay = card.value;
+                if (card.type === 'wild' && card.value === 'color change') valueDisplay = '🌈';
+                else if (card.type === 'wild' && card.value === '+4') valueDisplay = '+4';
+                else if (card.value === 'reverse') valueDisplay = '⟳';
+                else if (card.value === 'skip') valueDisplay = '⏭';
+                div.className = `card player-card ${colorClass}`;
+                div.innerHTML = `<div class="color-indicator"></div><div class="value">${valueDisplay}</div>`;
+                div.dataset.index = index;
+
+                let canPlay = false;
+                if (this.playerTurn && !this.gameOver && this.playedThisTurn < this.player.needToPlay) {
+                    canPlay = this.canPlay(card, this.topCard, this.player);
+                }
+                if (canPlay) div.classList.add('playable');
+                else div.classList.add('disabled');
+
+                div.addEventListener('click', () => {
+                    if (div.classList.contains('playable')) {
+                        this.playerPlayCard(index);
+                    } else if (!div.classList.contains('disabled')) {
+                        this.playerPlayCard(index);
+                    }
+                });
+                handContainer.appendChild(div);
+            });
+        }
+
+        const canSkip = this.playerTurn && !this.gameOver && (this.playedThisTurn > 0 || !this.playerHasPlayable());
+        document.getElementById('drawBtn').disabled = !this.playerTurn || this.gameOver || this.hasDrawnThisTurn || this.playedThisTurn >= this.player.needToPlay;
+        document.getElementById('endTurnBtn').disabled = !canSkip;
+
+        document.getElementById('turnIndicator').textContent = this.gameOver ? 'Game over' : (this.playerTurn ? 'Your turn' : 'Boss turn...');
+    }
+
+    logMessage(msg) {
+        this.message = msg;
+        document.getElementById('message').textContent = msg;
+    }
+
+    restart() {
+        this.world = 0;
+        this.bossIndex = 0;
+        this.coins = 0;
+        this.isProcessingShop = false;
+        this.upgradeLevels = {
+            removeCard: 0,
+            addPlus2: 0,
+            upgradePlus2: 0,
+            getWildColor: 0,
+            getWildPlus4: 0
+        };
+        document.getElementById('shop').classList.remove('active');
+        this.initGame();
+    }
+}
+
+// ===================================================================
+// 4. START
+// ===================================================================
+
+let game;
+
+document.addEventListener('DOMContentLoaded', () => {
+    game = new Game();
+    document.getElementById('drawBtn').addEventListener('click', () => game.playerDraw());
+    document.getElementById('endTurnBtn').addEventListener('click', () => game.playerSkip());
+    document.getElementById('restartBtn').addEventListener('click', () => game.restart());
+    document.getElementById('shopCloseBtn').addEventListener('click', () => {
+        if (game.isProcessingShop) return;
+        game.isProcessingShop = true;
+        game.closeShopAndContinue();
+        game.isProcessingShop = false;
+    });
+});
+</script>
+</body>
+</html>

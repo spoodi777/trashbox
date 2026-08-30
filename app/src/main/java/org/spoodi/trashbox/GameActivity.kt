@@ -1,11 +1,11 @@
 package org.spoodi.trashbox
+
 import android.os.Bundle
+import android.util.Base64
 import android.util.Log
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.appcompat.app.AppCompatActivity
-import java.io.BufferedReader
-import java.io.InputStreamReader
 
 class GameActivity : AppCompatActivity() {
     private lateinit var webView: WebView
@@ -16,7 +16,6 @@ class GameActivity : AppCompatActivity() {
 
         webView = findViewById(R.id.webView)
 
-        // Настройки WebView
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -30,43 +29,45 @@ class GameActivity : AppCompatActivity() {
             allowUniversalAccessFromFileURLs = true
         }
 
-        // Отладка: если включить, в логах будет видно вывод console.log() из JS
-        // webView.setWebChromeClient(android.webkit.WebChromeClient())
-
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                Log.d("Trashbox", "Страница загружена: $url")
-                // Принудительно пересчитать размеры после загрузки
-                webView.loadUrl("javascript:if(window.resize) resize();")
-            }
-
-            override fun onReceivedError(
-                view: WebView?,
-                errorCode: Int,
-                description: String?,
-                failingUrl: String?
-            ) {
-                super.onReceivedError(view, errorCode, description, failingUrl)
-                Log.e("Trashbox", "Ошибка загрузки: $errorCode - $description - $failingUrl")
+                val category = intent.getStringExtra("category") ?: Category.TRASHBOX.name
+                if (category == Category.NINTENDOBOX.name) {
+                    val fileName = intent.getStringExtra("gameFile") ?: return
+                    try {
+                        val inputStream = assets.open("games/roms/$fileName")
+                        val romBytes = inputStream.readBytes()
+                        inputStream.close()
+                        val base64 = Base64.encodeToString(romBytes, Base64.NO_WRAP)
+                        val escapedBase64 = base64.replace("\\", "\\\\").replace("'", "\\'")
+                        webView.evaluateJavascript("loadROMFromBase64('$escapedBase64')", null)
+                        Log.d("Trashbox", "ROM loaded, size: ${romBytes.size} bytes")
+                    } catch (e: Exception) {
+                        Log.e("Trashbox", "Failed to load ROM", e)
+                        webView.loadDataWithBaseURL(
+                            null,
+                            "<html><body style='background:white;color:black;padding:20px;'>" +
+                                    "❌ ROM not found: ${e.message}<br>" +
+                                    "Check that <b>$fileName</b> is in <b>assets/games/roms/</b>",
+                            "text/html",
+                            "UTF-8",
+                            null
+                        )
+                    }
+                }
             }
         }
 
-        val fileName = intent.getStringExtra("gameFile")
-        if (fileName != null) {
-            try {
-                val inputStream = assets.open("games/$fileName")
-                val reader = BufferedReader(InputStreamReader(inputStream))
-                val stringBuilder = StringBuilder()
-                var line: String? = reader.readLine()
-                while (line != null) {
-                    stringBuilder.append(line).append("\n")
-                    line = reader.readLine()
-                }
-                reader.close()
-                val htmlContent = stringBuilder.toString()
-                Log.d("Trashbox", "Файл загружен, длина: ${htmlContent.length} символов")
+        val fileName = intent.getStringExtra("gameFile") ?: return finish()
+        val category = intent.getStringExtra("category") ?: Category.TRASHBOX.name
 
+        try {
+            if (category == Category.NINTENDOBOX.name) {
+                webView.loadUrl("file:///android_asset/gbemu.html")
+            } else {
+                val inputStream = assets.open("games/$fileName")
+                val htmlContent = inputStream.bufferedReader().use { it.readText() }
                 webView.loadDataWithBaseURL(
                     "file:///android_asset/games/",
                     htmlContent,
@@ -74,21 +75,17 @@ class GameActivity : AppCompatActivity() {
                     "UTF-8",
                     null
                 )
-            } catch (e: Exception) {
-                Log.e("Trashbox", "Ошибка чтения файла", e)
-                // Показываем ошибку прямо в WebView для наглядности
-                webView.loadDataWithBaseURL(
-                    null,
-                    "<html><body style='background:white;color:black;padding:20px;font-size:18px;'>" +
-                            "❌ Не удалось загрузить игру:<br>${e.message}<br><br>" +
-                            "Проверь, что файл <b>$fileName</b> лежит в папке <b>assets/games/</b>",
-                    "text/html",
-                    "UTF-8",
-                    null
-                )
             }
-        } else {
-            finish()
+        } catch (e: Exception) {
+            Log.e("Trashbox", "Ошибка чтения", e)
+            webView.loadDataWithBaseURL(
+                null,
+                "<html><body style='background:white;color:black;padding:20px;font-size:18px;'>" +
+                        "❌ Не удалось загрузить игру:<br>${e.message}",
+                "text/html",
+                "UTF-8",
+                null
+            )
         }
     }
 
