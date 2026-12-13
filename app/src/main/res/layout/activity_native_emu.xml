@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="#000000">
+
+    <TextView
+        android:id="@+id/statusText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textColor="#AAAAAA"
+        android:textSize="13sp"
+        android:fontFamily="monospace"
+        android:gravity="center"
+        android:padding="6dp"
+        android:visibility="gone" />
+
+    <FrameLayout
+        android:id="@+id/surfaceContainer"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <SurfaceView
+            android:id="@+id/emuSurface"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center" />
+    </FrameLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingHorizontal="12dp">
+
+        <Button
+            android:id="@+id/btnL"
+            style="@style/EmuButton"
+            android:text="L" />
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <Button
+            android:id="@+id/btnR"
+            style="@style/EmuButton"
+            android:text="R" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:background="#1A1A1A"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="8dp">
+
+        <GridLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:columnCount="3"
+            android:rowCount="3">
+
+            <Space
+                android:layout_width="52dp"
+                android:layout_height="52dp" />
+            <Button
+                android:id="@+id/btnUp"
+                style="@style/EmuButton"
+                android:text="▲" />
+            <Space
+                android:layout_width="52dp"
+                android:layout_height="52dp" />
+
+            <Button
+                android:id="@+id/btnLeft"
+                style="@style/EmuButton"
+                android:text="◀" />
+            <Space
+                android:layout_width="52dp"
+                android:layout_height="52dp" />
+            <Button
+                android:id="@+id/btnRight"
+                style="@style/EmuButton"
+                android:text="▶" />
+
+            <Space
+                android:layout_width="52dp"
+                android:layout_height="52dp" />
+            <Button
+                android:id="@+id/btnDown"
+                style="@style/EmuButton"
+                android:text="▼" />
+            <Space
+                android:layout_width="52dp"
+                android:layout_height="52dp" />
+        </GridLayout>
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnB"
+                style="@style/EmuButtonRound"
+                android:text="B" />
+
+            <Button
+                android:id="@+id/btnA"
+                style="@style/EmuButtonRound"
+                android:layout_marginStart="14dp"
+                android:text="A" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center"
+        android:background="#1A1A1A"
+        android:paddingBottom="10dp">
+
+        <Button
+            android:id="@+id/btnSelect"
+            style="@style/EmuButton"
+            android:minWidth="90dp"
+            android:minHeight="36dp"
+            android:textSize="13sp"
+            android:text="SELECT" />
+
+        <Button
+            android:id="@+id/btnStart"
+            style="@style/EmuButton"
+            android:layout_marginStart="10dp"
+            android:minWidth="90dp"
+            android:minHeight="36dp"
+            android:textSize="13sp"
+            android:text="START" />
+    </LinearLayout>
+
+</LinearLayout>

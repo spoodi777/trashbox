@@ -13,6 +13,23 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "1.0"
+
+        // Собираем нативный libretro-бридж под две ABI (ядра .so лежат в jniLibs)
+        ndk {
+            abiFilters += listOf("armeabi-v7a", "arm64-v8a")
+        }
+        externalNativeBuild {
+            cmake {
+                cppFlags += ""
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
 
     buildTypes {
@@ -30,6 +47,14 @@ android {
     }
     kotlinOptions {
         jvmTarget = "11"
+    }
+
+    // Ядра (.so) должны лежать на диске распакованными —
+    // libretro-бридж загружает их через dlopen по пути из nativeLibraryDir
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
     }
 }
 

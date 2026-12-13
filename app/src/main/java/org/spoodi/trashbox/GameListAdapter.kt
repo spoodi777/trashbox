@@ -8,7 +8,8 @@ import androidx.recyclerview.widget.RecyclerView
 
 class GameListAdapter(
     private val items: List<Any>,
-    private val onItemClick: (GameItem) -> Unit
+    private val onItemClick: (GameItem) -> Unit,
+    private val onItemLongClick: (GameItem) -> Unit = {}
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     companion object {
@@ -34,7 +35,7 @@ class GameListAdapter(
             else -> {
                 val view = LayoutInflater.from(parent.context)
                     .inflate(R.layout.item_game, parent, false)
-                GameViewHolder(view, onItemClick)
+                GameViewHolder(view, onItemClick, onItemLongClick)
             }
         }
     }
@@ -60,7 +61,8 @@ class GameListAdapter(
 
     class GameViewHolder(
         itemView: View,
-        private val onItemClick: (GameItem) -> Unit
+        private val onItemClick: (GameItem) -> Unit,
+        private val onItemLongClick: (GameItem) -> Unit
     ) : RecyclerView.ViewHolder(itemView) {
         private val name: TextView = itemView.findViewById(R.id.gameName)
         private val stateIcon: TextView = itemView.findViewById(R.id.gameStateIcon)
@@ -76,8 +78,13 @@ class GameListAdapter(
             when (game.category) {
                 Category.TRASHBOX -> itemView.setBackgroundColor(0xFF222222.toInt())
                 Category.NINTENDOBOX -> itemView.setBackgroundColor(0xFF1A2A1A.toInt())
+                Category.GBA -> itemView.setBackgroundColor(0xFF1A1A2E.toInt())
             }
             itemView.setOnClickListener { onItemClick(game) }
+            itemView.setOnLongClickListener {
+                onItemLongClick(game)
+                true
+            }
         }
     }
 }

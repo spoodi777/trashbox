@@ -2,7 +2,8 @@ package org.spoodi.trashbox
 
 enum class Category {
     TRASHBOX,
-    NINTENDOBOX
+    NINTENDOBOX,
+    GBA
 }
 
 enum class State {

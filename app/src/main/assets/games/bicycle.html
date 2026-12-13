@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>World Bike</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; user-select:none; -webkit-user-select:none; -webkit-tap-highlight-color:transparent; }
+  html, body { width:100%; height:100%; overflow:hidden; background:#000; font-family:monospace; }
+  body { display:flex; flex-direction:column; }
+
+  #top { flex:1 1 auto; display:flex; min-height:0; }
+  #sidebar {
+    width:64px; background:#0a0a0a; border-right:2px solid #333;
+    display:flex; flex-direction:column; align-items:center; padding:6px 4px;
+  }
+  #minimap { flex:1 1 auto; width:100%; }
+  #world-wrap { flex:1 1 auto; position:relative; min-width:0; }
+  #world { position:absolute; inset:0; width:100%; height:100%; }
+
+  #actions {
+    display:flex; gap:6px; padding:6px; background:#111; border-top:2px solid #333;
+    justify-content:space-between;
+  }
+  .act {
+    flex:1; background:#1c1c1c; border:2px solid #444; color:#ccc;
+    font-family:monospace; font-size:11px; padding:8px 2px; text-align:center;
+    border-radius:6px;
+  }
+  .act:active { background:#333; color:#fff; border-color:#888; }
+  .act.disabled { opacity:0.35; }
+
+  #pedals { display:flex; gap:8px; padding:8px; background:#161616; border-top:2px solid #333; }
+  .pedal {
+    flex:1; height:92px; background:#222; border:3px solid #555; border-radius:12px;
+    color:#ddd; font-family:monospace; font-size:20px; font-weight:bold;
+    display:flex; align-items:center; justify-content:center;
+  }
+  .pedal:active, .pedal.hit { background:#3a3a3a; border-color:#aaa; color:#fff; }
+  #brakeHint { text-align:center; color:#666; font-size:11px; padding:0 0 6px; background:#161616; }
+
+  /* Модалки */
+  .overlay {
+    position:fixed; inset:0; background:rgba(0,0,0,0.88); z-index:10;
+    display:flex; align-items:center; justify-content:center; padding:16px;
+  }
+  .panel {
+    background:#111; border:2px solid #555; border-radius:10px; padding:16px;
+    max-width:420px; width:100%; color:#ddd; max-height:90vh; overflow-y:auto;
+  }
+  .panel h2 { font-size:18px; margin-bottom:4px; color:#fff; }
+  .panel .sub { color:#888; font-size:12px; margin-bottom:12px; }
+  .btn {
+    display:block; width:100%; margin:6px 0; padding:12px; background:#1c1c1c;
+    border:2px solid #555; color:#eee; font-family:monospace; font-size:15px;
+    border-radius:8px; text-align:center;
+  }
+  .btn:active { background:#333; }
+  .btn.small { padding:8px; font-size:13px; }
+  .btn.good { border-color:#7f7; }
+  .btn.bad { border-color:#f77; }
+  .row { display:flex; gap:6px; }
+  .row .btn { margin:6px 0; }
+  .hidden { display:none !important; }
+  .shopItem {
+    display:flex; justify-content:space-between; align-items:center;
+    border:1px solid #444; border-radius:6px; padding:8px; margin:6px 0;
+  }
+  .shopItem .price { color:#aaa; font-size:13px; }
+</style>
+</head>
+<body>
+
+<div id="top">
+  <div id="sidebar"><canvas id="minimap"></canvas></div>
+  <div id="world-wrap"><canvas id="world"></canvas></div>
+</div>
+
+<div id="actions">
+  <div class="act" id="actEat">🍞<br>Eat</div>
+  <div class="act" id="actDrink">💧<br>Drink</div>
+  <div class="act" id="actToilet">🚽<br>Toilet</div>
+  <div class="act" id="actTeeth">🪥<br>Teeth</div>
+  <div class="act" id="actTent">⛺<br>Tent</div>
+</div>
+
+<div id="pedals">
+  <div class="pedal" id="pedalL">◀ LEFT</div>
+  <div class="pedal" id="pedalR">RIGHT ▶</div>
+</div>
+<div id="brakeHint">brake: hold one pedal, press the other</div>
+
+<!-- Title screen -->
+<div class="overlay" id="titleScreen">
+  <div class="panel">
+    <h2>🚲 WORLD BIKE</h2>
+    <div class="sub">a black &amp; white coastal round-the-world ride: England → Iberia → the Mediterranean → Balkans → Turkey → all around Africa → Arabia &amp; the Gulf → India → SE Asia → China → Japan → ice → around both Americas → the Arctic → Scandinavia &amp; the Baltics → home</div>
+    <div class="sub" id="saveInfo"></div>
+    <button class="btn" id="btnContinue">▶ Continue the ride</button>
+    <button class="btn" id="btnNewTest">🧪 New: test (world in ~10 minutes)</button>
+    <button class="btn" id="btnNewYear">🗓 New: a real year</button>
+    <div class="sub" style="margin-top:12px">Pedal left–right in turns. To brake, hold one pedal and press the other. Watch food, water, toilet, teeth and sleep. Money trickles in from your Twitch stream donations — spend it at roadside shops.</div>
+  </div>
+</div>
+
+<!-- Shop -->
+<div class="overlay hidden" id="shopScreen">
+  <div class="panel">
+    <h2 id="shopGreet">—</h2>
+    <div class="sub" id="shopGreetTr">—</div>
+    <div class="sub">Your money: <b id="shopMoney">0</b> ◉</div>
+    <div id="shopItems"></div>
+    <button class="btn small" id="shopClose">Ride on</button>
+  </div>
+</div>
+
+<!-- Message -->
+<div class="overlay hidden" id="msgScreen">
+  <div class="panel">
+    <h2 id="msgTitle">—</h2>
+    <div class="sub" id="msgText">—</div>
+    <div id="msgStats" class="sub"></div>
+    <button class="btn" id="msgOk">OK</button>
+  </div>
+</div>
+
+<script src="bicycle.js"></script>
+</body>
+</html>
